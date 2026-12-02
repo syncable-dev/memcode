@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { startClaudeSession } from "../runtime/agents/claude";
+import { claudeTurnProfile, startClaudeSession } from "../runtime/agents/claude";
 import { childEnv } from "../runtime/commands";
 import type { AgentEvent, AgentSessionOptions } from "../runtime/agents/types";
 import type {
@@ -41,7 +41,7 @@ for await(const line of createInterface({input:process.stdin})){
  if(frame.type==='user'){
   assert.equal(frame.message.role,'user');assert.equal(frame.message.content,'A prompt with $(literal) and "quotes".');
   if(scenario==='resume'){assert.equal(frame.session_id,'cdab4a32-3e04-47db-a563-e4b054ad1578');finish();continue;}
-  send({type:'system',subtype:'init',session_id:'same-claude-session',permissionMode:scenario==='mode-downgrade'?'default':process.argv[process.argv.indexOf('--permission-mode')+1]});
+  send({type:'system',subtype:'init',session_id:'same-claude-session',slash_commands:['compact','deploy'],permissionMode:scenario==='mode-downgrade'?'default':process.argv[process.argv.indexOf('--permission-mode')+1]});
   if(scenario==='mode-downgrade')continue;
   process.stderr.write('A live diagnostic before completion.\n');
   if(scenario==='early')process.exit(0);
@@ -392,6 +392,10 @@ test("Claude adapter forwards actual response identity and final cumulative usag
       (event) => event.type === "measurement",
     );
     assert.equal(measurements.at(-1)?.model?.id, "claude-sonnet-5-5");
+    assert.deepEqual(
+      run.events.find((event) => event.type === "commands"),
+      { type: "commands", names: ["compact", "deploy"] },
+    );
     assert.deepEqual(measurements.at(-1)?.usage, {
       inputTokens: 80,
       outputTokens: 20,
@@ -467,3 +471,19 @@ for (const scenario of ["resume", "resume-missing", "resume-wrong"]) {
     } finally { await run.cleanup(); }
   });
 }
+
+test("Claude's skills and commands stay off except on a turn the user started with a command", () => {
+  assert.equal(
+    claudeTurnProfile({ contextConfig: "profile.json" }).includes(
+      "--disable-slash-commands",
+    ),
+    true,
+  );
+  const commandTurn = claudeTurnProfile({
+    contextConfig: "profile.json",
+    slashCommand: { name: "review", args: "" },
+  });
+  assert.equal(commandTurn.includes("--disable-slash-commands"), false);
+  assert.equal(commandTurn.includes("--strict-mcp-config"), true);
+  assert.deepEqual(claudeTurnProfile({}), []);
+});

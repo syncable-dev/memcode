@@ -492,7 +492,9 @@ export class MemtraceEngine {
           this.opening.delete(project.id);
       });
       this.opening.set(project.id, connection);
-      return await connection;
+      const client = await connection;
+      this.warmQueryRevision(client, snapshot);
+      return client;
     } finally {
       if (update) {
         const listeners = this.connectionProgress.get(project.id);
@@ -500,6 +502,24 @@ export class MemtraceEngine {
         if (!listeners?.size) this.connectionProgress.delete(project.id);
       }
     }
+  }
+  /**
+   * A new engine connection fingerprints the project's source on its first
+   * revision read, which takes seconds. Reading it now, in the background,
+   * keeps the first route check after launch as quick as the later ones.
+   */
+  private warmQueryRevision(client: Client, project: Project) {
+    const repoId = project.repoId;
+    if (!repoId) return;
+    void Promise.resolve()
+      .then(() =>
+        client.callTool(
+          { name: "get_query_revision", arguments: { repo_id: repoId } },
+          undefined,
+          { timeout: 120_000 },
+        ),
+      )
+      .catch(() => {});
   }
   /**
    * An attached session whose owner process has died would wait out every request on

@@ -48,7 +48,7 @@ import { WorkerInputs } from "./worker-input";
 import { startHarnessSession } from "./agents";
 import { prepareWorkerAnalysis } from "./worker-analysis";
 import { WorkerStartupQueue } from "./worker-startup";
-import { workerCheckoutBrief, workerContextForPrompt, workerTurnContext } from "./worker-turn";
+import { turnSlashCommand, workerCheckoutBrief, workerContextForPrompt, workerTurnContext } from "./worker-turn";
 import { attachmentsBrief, shownImagesOf, type AttachmentStore } from "./attachments";
 import { previousProviderSession, resumableProviderSession } from "./provider-session";
 import { effectivePermissionMode, supportsPermissionMode } from "../src/permissions";
@@ -1270,6 +1270,11 @@ export class WorkerManager {
           saveEvent();
           return;
         }
+        if (event.type === "commands") {
+          task.run.slashCommands = event.names;
+          saveEvent();
+          return;
+        }
         if (event.type === "session") {
           task.run.sessionId = event.sessionId;
           task.run.sessionBinding = { harness: launchedHarness, workspace, branch: task.run.branch, epicId: task.epicId };
@@ -1335,6 +1340,11 @@ export class WorkerManager {
         ...(launchedHarness === "dsh" ? { dshProfile } : {}),
         permissionMode,
         prompt,
+        slashCommand: turnSlashCommand(
+          launchedHarness,
+          turn.requests,
+          task.run.slashCommands,
+        ),
         images: shownImagesOf(turn.requests, laid),
         briefPath,
         contextConfig,

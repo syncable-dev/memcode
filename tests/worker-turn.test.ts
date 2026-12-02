@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolve, join } from "node:path";
-import { workerCheckoutBrief, workerContextForPrompt, workerTurnContext } from "../runtime/worker-turn";
+import { turnSlashCommand, workerCheckoutBrief, workerContextForPrompt, workerTurnContext } from "../runtime/worker-turn";
 import { claimReviewContext } from "../runtime/review-context";
 import type { Message } from "../src/shared";
 
@@ -142,4 +142,23 @@ test("escaped Windows paths in a recalled decision map to the worker checkout", 
   const recalled = JSON.stringify({ workspace_scope: base, target: String.raw`c:\users\qa agent\project\src\work.ts` });
   const presented = JSON.parse(workerContextForPrompt({ recalled }, checkout, base));
   assert.deepEqual(JSON.parse(presented.recalled), { workspace_scope: checkout, target: checkout + String.raw`\src\work.ts` });
+});
+
+test("a single request that is a harness command is run as that command", () => {
+  const request = (text: string, id = text) =>
+    ({ id, role: "user", text, at: "2026-12-02" }) as Message;
+  assert.deepEqual(
+    turnSlashCommand("codex", [request("/goal Ship the demo")]),
+    { name: "goal", args: "Ship the demo" },
+  );
+  assert.equal(
+    turnSlashCommand("codex", [request("/goal A"), request("and more")]),
+    undefined,
+    "a command queued with other requests is read as text",
+  );
+  assert.equal(turnSlashCommand("codex", [request("Fix the board")]), undefined);
+  assert.deepEqual(turnSlashCommand("claude", [request("/deploy now")]), {
+    name: "deploy",
+    args: "now",
+  });
 });

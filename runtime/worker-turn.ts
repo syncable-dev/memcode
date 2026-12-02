@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve } from "node:path";
-import type { Message, WorkItem } from "../src/shared";
+import type { Harness, Message, WorkItem } from "../src/shared";
+import { harnessInvocation, type SlashInvocation } from "../src/slash-commands";
 import { within } from "./local";
 
 /** Present host-owned evidence in the worker's checkout. Fleet keeps its canonical IDs. */
@@ -100,4 +101,15 @@ export function workerTurnContext(
             .join("\n\n")
         : task.description),
   };
+}
+
+/** The harness command this pass runs, when its one request is a command the harness offers. */
+export function turnSlashCommand(
+  harness: Harness,
+  requests: Pick<Message, "text">[],
+  reported?: string[],
+): SlashInvocation | undefined {
+  return requests.length === 1
+    ? harnessInvocation(harness, requests[0].text, reported)
+    : undefined;
 }
