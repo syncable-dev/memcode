@@ -24,6 +24,8 @@ export type AgentEvent =
       phase?: "working" | "tool" | "waiting" | "finishing";
     }
   | { type: "session"; sessionId: string }
+  /** The slash commands the harness reported it offers. */
+  | { type: "commands"; names: string[] }
   | { type: "error"; message: string; fatal?: boolean }
   | { type: "raw"; event: unknown };
 export interface AgentSessionOptions {
@@ -38,6 +40,8 @@ export interface AgentSessionOptions {
   /** Device-local provider session to continue for this story and checkout. */
   resumeSessionId?: string;
   prompt: string;
+  /** The user's message was this harness command; the harness runs it natively. */
+  slashCommand?: import("../../src/slash-commands").SlashInvocation;
   /** Images from the request, for workers that can be shown them. The prompt names them too. */
   images?: import("../attachments").AgentImage[];
   briefPath: string;

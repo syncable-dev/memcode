@@ -1800,3 +1800,43 @@
   line-height: 1.5;
   margin: 0;
 }
+.slash-menu {
+  display: grid;
+  gap: 1px;
+  margin: 8px 8px 0;
+  padding: 4px;
+  border: 1px solid #dce8cc;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 6px 16px #1b441f14;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.slash-menu button {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  color: #687d6e;
+  cursor: pointer;
+}
+.slash-menu button.selected {
+  background: #eef5e4;
+  color: #2f5a35;
+}
+.slash-menu code {
+  font-size: 12px;
+  font-weight: 600;
+  color: #3f6b45;
+}
+.slash-menu span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

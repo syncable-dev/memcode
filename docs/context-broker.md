@@ -24,7 +24,7 @@ Full diagnostic packs are retained locally under each worker's `.memcode/workers
 
 ## Claude profile and control limits
 
-The dedicated profile uses `--strict-mcp-config` and `--disable-slash-commands`, then exposes native `Bash`, `Read`, `Edit`, and `Write`. It keeps the normal user/project/local settings, authentication, project instructions, required hooks and managed policy. It does not use `--bare`, `--safe-mode`, a replacement home directory, or a stripped settings-source list. Managed policies can further restrict the available gateway; a profile is not allowed to bypass them.
+The dedicated profile uses `--strict-mcp-config` and `--disable-slash-commands`, then exposes native `Bash`, `Read`, `Edit`, and `Write`. A turn whose message is a slash command (`/review`, a custom command) runs without `--disable-slash-commands`, so Claude Code can run it; every other turn keeps them off. It keeps the normal user/project/local settings, authentication, project instructions, required hooks and managed policy. It does not use `--bare`, `--safe-mode`, a replacement home directory, or a stripped settings-source list. Managed policies can further restrict the available gateway; a profile is not allowed to bypass them.
 
 Native Grep/Glob and the inherited full Memtrace catalog are absent in the measured Claude sessions. Bash and Read remain available for implementation and verification. They can also search/read files. This is a cooperative retrieval policy, not exclusive retrieval enforcement or a filesystem write fence. The host's coordination authority is independent of model turns.
 
