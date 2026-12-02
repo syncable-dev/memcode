@@ -444,3 +444,20 @@ test("an unsent message keeps its files, and one added while it is sent stays", 
   assert.equal(again.clearSubmitted("card", submitted), true);
   assert.deepEqual(again.read("card").files, [file("b")]);
 });
+
+test("a Claude slash command is sent as the whole message so Claude Code runs it", () => {
+  assert.equal(
+    claudeContent({
+      prompt: "A long MemCode brief",
+      slashCommand: { name: "goal", args: "ship it" },
+    }),
+    "/goal ship it",
+  );
+  assert.equal(
+    claudeContent({
+      prompt: "A long MemCode brief",
+      slashCommand: { name: "compact", args: "" },
+    }),
+    "/compact",
+  );
+});

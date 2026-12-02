@@ -69,9 +69,7 @@ function runClaudeSession(options: AgentSessionOptions, inspect?: (models: Model
       : options.permissionMode === "auto"
         ? "auto"
         : "acceptEdits";
-  const profile = options.contextConfig
-    ? claudeProfileArgs(options.contextConfig)
-    : [];
+  const profile = claudeTurnProfile(options);
   const tools = profile.indexOf("--tools");
   if (tools >= 0)
     profile[tools + 1] += ",AskUserQuestion,EnterPlanMode,ExitPlanMode";
@@ -434,6 +432,13 @@ function runClaudeSession(options: AgentSessionOptions, inspect?: (models: Model
         );
         return;
       }
+      if (frame.subtype === "init" && Array.isArray(frame.slash_commands))
+        emit({
+          type: "commands",
+          names: frame.slash_commands.filter(
+            (name: unknown): name is string => typeof name === "string",
+          ),
+        });
       if (frame.subtype === "session_state_changed") state = frame.state;
       if (
         frame.subtype === "task_started" &&
@@ -630,9 +635,27 @@ function runClaudeSession(options: AgentSessionOptions, inspect?: (models: Model
 }
 
 /** The prompt, with the request's images when there are any that can be read. */
+/**
+ * MemCode's measured profile keeps Claude's skills and commands off. A turn the
+ * user started with a command needs them, so only that turn turns them on.
+ */
+export function claudeTurnProfile(
+  options: Pick<AgentSessionOptions, "contextConfig" | "slashCommand">,
+): string[] {
+  if (!options.contextConfig) return [];
+  const profile = claudeProfileArgs(options.contextConfig);
+  return options.slashCommand
+    ? profile.filter((arg) => arg !== "--disable-slash-commands")
+    : profile;
+}
+
 export function claudeContent(
-  options: Pick<AgentSessionOptions, "prompt" | "images">,
+  options: Pick<AgentSessionOptions, "prompt" | "images" | "slashCommand">,
 ) {
+  // Claude Code runs a command only when the message is the command itself.
+  const command = options.slashCommand;
+  if (command)
+    return `/${command.name}${command.args ? ` ${command.args}` : ""}`;
   const images = (options.images ?? []).flatMap((image) => {
     const data = imageData(image);
     return data

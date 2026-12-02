@@ -330,6 +330,8 @@ export interface WorkItem extends TaskPlanningFields {
     exitCode?: number;
     error?: string;
     sessionId?: string;
+    /** The slash commands this worker's harness reported it offers. */
+    slashCommands?: string[];
     /** Device-local provenance for sessionId, including across failed preparations. */
     sessionBinding?: { harness: Harness; workspace: string; branch?: string; epicId?: string | null };
     changeRunId?: string;
