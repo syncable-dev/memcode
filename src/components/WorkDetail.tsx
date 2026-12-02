@@ -98,7 +98,12 @@ import type {
   FleetConflict,
   AppState,
 } from "../shared";
-import { isActive, pendingPrerequisites, progress } from "../domain";
+import {
+  isActive,
+  measurementUnanswered,
+  pendingPrerequisites,
+  progress,
+} from "../domain";
 import { useDictation } from "../useDictation";
 import { StoryPullRequestBanner } from "./PullRequest";
 import {
@@ -269,7 +274,7 @@ export function WorkDetail({
       !health.available ||
       !project.path ||
       task.example ||
-      task.route ||
+      (task.route && !measurementUnanswered(task.evidence)) ||
       isActive(task)
     )
       return;

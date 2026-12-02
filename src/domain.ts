@@ -1,4 +1,4 @@
-import type { AppState, Stage, WorkItem } from "./shared";
+import type { AppState, Evidence, Stage, WorkItem } from "./shared";
 
 export function tasksForProject(
   state: AppState,
@@ -40,6 +40,21 @@ export function acceptsQuickChanges(epic: {
   updateNeeded?: unknown;
 }): boolean {
   return !epic.closedAt && !epic.updateNeeded;
+}
+
+export const UNANSWERED_MEASUREMENT_NOTE =
+  "Memtrace did not answer, so this route is chosen from the story's wording.";
+// Earlier builds stopped the check after 12 seconds and saved this note.
+const CUT_SHORT_MEASUREMENT_NOTE =
+  "The code context check reached its time limit.";
+
+/** A route chosen without the engine's answer, so the story is measured again. */
+export function measurementUnanswered(evidence?: Evidence): boolean {
+  const note = evidence?.note ?? "";
+  return (
+    note === UNANSWERED_MEASUREMENT_NOTE ||
+    note.startsWith(CUT_SHORT_MEASUREMENT_NOTE)
+  );
 }
 
 export function isActive(task: WorkItem): boolean {
