@@ -1,8 +1,8 @@
 {
   "scope": "Resolved production npm dependencies and Cargo lockfile dependencies, including target-specific entries. Some Cargo entries are build-only, not shipped executable code.",
   "inputs": {
-    "packageLockSha256": "b6ee83d2fbeb64e356c77e17de78546a6e9644dfa33e3459de5f7336d98eee73",
-    "cargoLockSha256": "cd6ae702643131c8304599fcbbdaec600fe93a7dfbba65ab7c50ffb296f1037a"
+    "packageLockSha256": "5c50a186800c16e73f2bdfe5d4320c00e025659aa123ab5c2396b5740656908a",
+    "cargoLockSha256": "4f8604710f88694a69d1d73c2d4c948949e029b2af57a512827a606d57f78c18"
   },
   "packages": [
     {
