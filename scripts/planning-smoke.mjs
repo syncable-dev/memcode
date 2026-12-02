@@ -134,6 +134,13 @@ export async function verifyPlanning(page, call, out) {
   await expect(page.locator("#detail-title")).toHaveText(child.title);
   await page.getByRole("button", { name: "Close work item" }).click();
   await page.locator("nav button").filter({ hasText: "Workspace" }).click();
+  // With only the example left, the board first offers to start a project.
+  const lookAround = page.getByRole("button", {
+    name: "Look around the example first",
+    exact: true,
+  });
+  await expect(page.locator(".work-board").or(lookAround)).toBeVisible();
+  if (await lookAround.isVisible()) await lookAround.click();
   await expect(page.locator(".work-board")).toBeVisible();
   const carryCard = page.getByRole("button", {
     name: `${carry.identifier}: ${carry.title}`,
