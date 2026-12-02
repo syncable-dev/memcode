@@ -345,3 +345,19 @@ test("account reset closes owned watch/client and reopens the same project under
   assert.equal(f.closed.length, 1);
   await f.engine.close();
 });
+
+test("a new engine connection reads the query revision once so the first route check is quick", async () => {
+  const f = fixture(),
+    selected = project();
+  try {
+    await f.engine.call(selected, "get_repository_stats", {});
+    await f.engine.call(selected, "get_repository_stats", {});
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(
+      f.calls.map((call) => call.name),
+      ["get_query_revision", "get_repository_stats", "get_repository_stats"],
+    );
+  } finally {
+    await f.engine.close();
+  }
+});

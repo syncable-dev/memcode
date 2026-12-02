@@ -16,7 +16,7 @@ import { createInterface } from 'node:readline';
 const rl=createInterface({input:process.stdin});
 const send=p=>process.stdout.write(JSON.stringify(p)+'\\n');
 const notify=(method,params)=>send({method,params});
-let index=0,initialized=false,threadSettings,turnSettings; const replies=[];
+let index=0,initialized=false,threadSettings,turnSettings,goal,review,compact; const replies=[];
 const requests=JSON.parse(process.env.REQUESTS||'[]');
 const notifications=JSON.parse(process.env.NOTIFICATIONS||'[]');
 function next(){
@@ -24,7 +24,7 @@ function next(){
  else if(process.env.WAIT!=='yes'){
   notify('item/agentMessage/delta',{threadId:'thread-native',itemId:'final',delta:'Done'});
   notify('item/completed',{threadId:'thread-native',item:{type:'agentMessage',id:'final',text:'Done'}});
-  notify('item/completed',{threadId:'thread-native',item:{type:'agentMessage',id:'evidence',text:JSON.stringify({replies,args:process.argv.slice(2),threadSettings,turnSettings})}});
+  notify('item/completed',{threadId:'thread-native',item:{type:'agentMessage',id:'evidence',text:JSON.stringify({replies,args:process.argv.slice(2),threadSettings,turnSettings,goal,review,compact})}});
   notify('turn/completed',{threadId:'thread-native',turn:{id:'turn-native',status:process.env.FAIL==='yes'?'failed':'completed',error:process.env.FAIL==='yes'?{message:'Native failure'}:null}});
  }
 }
@@ -53,6 +53,9 @@ rl.on('line',line=>{const p=JSON.parse(line);
   notify('item/completed',{threadId:'thread-native',item:{id:'tool-1',type:'commandExecution',command:'npm test',status:'completed',exitCode:0}});
   notify('turn/plan/updated',{threadId:'thread-native',plan:[{step:'Check the code',status:'inProgress'}]});
   if(process.env.MALFORMED==='yes')process.stdout.write('{bad json\\n'); else next();
+ }else if(p.method==='thread/goal/set'){goal=p.params;send({id:p.id,result:{goal:{threadId:p.params.threadId,objective:p.params.objective,status:p.params.status}}});
+ }else if(p.method==='review/start'){review=p.params;send({id:p.id,result:{reviewThreadId:p.params.threadId,turn:{id:'turn-native',status:'inProgress'}}});next();
+ }else if(p.method==='thread/compact/start'){compact=p.params;send({id:p.id,result:{}});notify('turn/started',{threadId:'thread-native',turn:{id:'turn-native',status:'inProgress'}});next();
  }else if(p.method==='turn/interrupt')send({id:p.id,result:{}});
  else if(p.id!==undefined){replies.push(p);next();}
 });
@@ -80,6 +83,7 @@ async function runFixture(
     effort: "high",
     resumeSessionId: env.RESUME,
     prompt: "The exact prompt",
+    ...(env.SLASH ? { slashCommand: JSON.parse(env.SLASH) } : {}),
     briefPath: "brief.md",
     toolArgs: [
       "-c",
@@ -846,5 +850,60 @@ test("Codex native failures and malformed transport never count as successful co
     } finally {
       await f.cleanup();
     }
+  }
+});
+
+test("Codex /goal sets the thread goal, then works on it with the brief", async () => {
+  const f = await runFixture({
+    RESUME: "thread-native",
+    SLASH: JSON.stringify({ name: "goal", args: "Ship the route fix" }),
+  });
+  try {
+    assert.equal((await f.session.completion).exitCode, 0);
+    const seen = evidence(f.events);
+    assert.deepEqual(seen.goal, {
+      threadId: "thread-native",
+      objective: "Ship the route fix",
+      status: "active",
+      origin: "user",
+    });
+    assert.equal(seen.turnSettings.input[0].text, "The exact prompt");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("Codex /review runs Codex's own review on the thread instead of a turn", async () => {
+  for (const [args, target] of [
+    ["", { type: "uncommittedChanges" }],
+    ["focus on the route", { type: "custom", instructions: "focus on the route" }],
+  ] as const) {
+    const f = await runFixture({
+      RESUME: "thread-native",
+      SLASH: JSON.stringify({ name: "review", args }),
+    });
+    try {
+      assert.equal((await f.session.completion).exitCode, 0);
+      const seen = evidence(f.events);
+      assert.deepEqual(seen.review, { threadId: "thread-native", target });
+      assert.equal(seen.turnSettings, undefined);
+    } finally {
+      await f.cleanup();
+    }
+  }
+});
+
+test("Codex /compact compacts the thread and waits for that turn", async () => {
+  const f = await runFixture({
+    RESUME: "thread-native",
+    SLASH: JSON.stringify({ name: "compact", args: "" }),
+  });
+  try {
+    assert.equal((await f.session.completion).exitCode, 0);
+    const seen = evidence(f.events);
+    assert.deepEqual(seen.compact, { threadId: "thread-native" });
+    assert.equal(seen.turnSettings, undefined);
+  } finally {
+    await f.cleanup();
   }
 });

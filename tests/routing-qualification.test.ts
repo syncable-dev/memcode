@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { git } from "../runtime/local";
 import { collectEvidence, refreshEvidence } from "../runtime/qualification";
+import { measurementUnanswered } from "../src/domain";
 import type { Project, WorkItem } from "../src/shared";
 
 const graphMeta = (token = "published-a") => ({
@@ -346,4 +347,86 @@ test("an epic cannot adopt measurements from another checkout", async (t) => {
   assert.match(evidence.note, /different checkout/);
   assert.deepEqual(evidence.symbols, []);
   assert.equal(evidence.impact?.affectedSymbols, undefined);
+});
+
+test("a slow engine is still measured instead of cut off at a fixed time limit", async (t) => {
+  const { project, task, client } = await fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let answerRevision!: () => void;
+  const revisionAnswered = new Promise<void>((resolve) => {
+    answerRevision = resolve;
+  });
+  let revisionAsked!: () => void;
+  const asked = new Promise<void>((resolve) => {
+    revisionAsked = resolve;
+  });
+  const coldEngine = {
+    async call(checkout: Project, name: string, args: Record<string, unknown>) {
+      if (name === "get_query_revision") {
+        revisionAsked();
+        await revisionAnswered;
+      }
+      return client.call(checkout, name, args);
+    },
+  };
+  const measuring = collectEvidence(coldEngine, project, task);
+  await asked;
+  // A cold engine connection has taken 6–15 s to answer its first revision read.
+  t.mock.timers.tick(20_000);
+  answerRevision();
+  const evidence = await measuring;
+  assert.equal(evidence.state, "measured", evidence.note);
+  assert.equal(evidence.scopeCoverage?.measuredTargets, 2);
+  assert.deepEqual(
+    evidence.symbols.map((symbol) => symbol.cognitive),
+    [4, 4],
+  );
+  assert.doesNotMatch(evidence.note ?? "", /time limit/);
+});
+
+test("an engine that never answers routes from the story's wording without a time-limit warning", async (t) => {
+  const { project, task } = await fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let asked!: () => void;
+  const called = new Promise<void>((resolve) => {
+    asked = resolve;
+  });
+  const silent = {
+    call: () => {
+      asked();
+      return new Promise<never>(() => {});
+    },
+  };
+  const measuring = collectEvidence(silent, project, task);
+  await called;
+  t.mock.timers.tick(10 * 60_000);
+  const evidence = await measuring;
+  assert.equal(evidence.scopeCoverage?.measuredTargets ?? 0, 0);
+  assert.doesNotMatch(evidence.note ?? "", /time limit/);
+  assert.match(evidence.note ?? "", /wording/);
+});
+
+test("a route the engine never answered is measured again when its story opens", async (t) => {
+  const { project, task, client } = await fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const silent = { call: () => new Promise<never>(() => {}) };
+  const measuring = collectEvidence(silent, project, task);
+  t.mock.timers.tick(10 * 60_000);
+  assert.equal(measurementUnanswered(await measuring), true);
+  // Saved by builds before this one, when the check stopped after 12 seconds.
+  assert.equal(
+    measurementUnanswered({
+      state: "partial",
+      symbols: [],
+      incomplete: true,
+      measuredAt: "2026-12-02T20:14:15.586Z",
+      note: "The code context check reached its time limit. The route uses the evidence collected so far.",
+    }),
+    true,
+  );
+  t.mock.timers.reset();
+  assert.equal(
+    measurementUnanswered(await collectEvidence(client, project, task)),
+    false,
+  );
 });

@@ -77,11 +77,18 @@ try {
   }
   await main.evaluate(() => window.memcode.selectProject("example"));
   await main.getByRole("button", { name: "Workspace", exact: true }).click();
-  await main
+  // With only the example left, the board first offers to start a project.
+  const card = main
     .getByRole("button")
     .filter({ hasText: "Shape the worker workspace" })
-    .first()
-    .click();
+    .first();
+  const lookAround = main.getByRole("button", {
+    name: "Look around the example first",
+    exact: true,
+  });
+  await expect(card.or(lookAround)).toBeVisible();
+  if (await lookAround.isVisible()) await lookAround.click();
+  await card.click();
   await main
     .locator(".detail-tabs")
     .getByRole("button", { name: "Browser", exact: true })

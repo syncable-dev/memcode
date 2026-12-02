@@ -98,8 +98,18 @@ import type {
   FleetConflict,
   AppState,
 } from "../shared";
-import { isActive, pendingPrerequisites, progress } from "../domain";
+import {
+  isActive,
+  measurementUnanswered,
+  pendingPrerequisites,
+  progress,
+} from "../domain";
 import { useDictation } from "../useDictation";
+import {
+  harnessSlashCommands,
+  reportedSlashCommands,
+} from "../slash-commands";
+import { useSlashCommandMenu } from "./SlashCommandMenu";
 import { StoryPullRequestBanner } from "./PullRequest";
 import {
   Empty,
@@ -223,6 +233,15 @@ export function WorkDetail({
     setFiles: setDraftFiles,
   } = useConversationDraft(task.id);
   const attach = useAttach(draftFiles, setDraftFiles, notify);
+  const commandHarness = task.route?.harness ?? task.harness;
+  const slashMenu = useSlashCommandMenu(
+    draft,
+    setDraft,
+    harnessSlashCommands(
+      commandHarness,
+      reportedSlashCommands(state.tasks, task, commandHarness),
+    ),
+  );
   const [commentFocus, setCommentFocus] = useState(0);
   const [commentsOpen, setCommentsOpen] = useState(false),
     [focusedCommentId, setFocusedCommentId] = useState<string>(),
@@ -269,7 +288,7 @@ export function WorkDetail({
       !health.available ||
       !project.path ||
       task.example ||
-      task.route ||
+      (task.route && !measurementUnanswered(task.evidence)) ||
       isActive(task)
     )
       return;
@@ -1049,6 +1068,7 @@ export function WorkDetail({
                             })}
                           </div>
                         )}
+                        {slashMenu.menu}
                         <textarea
                           aria-label="Message to worker"
                           placeholder={
@@ -1064,6 +1084,7 @@ export function WorkDetail({
                           onChange={(e) => setDraft(e.target.value)}
                           {...attach.paste}
                           onKeyDown={(e) => {
+                            if (slashMenu.handleKey(e)) return;
                             if (e.key === "Enter" && primaryModifier(e)) {
                               e.preventDefault();
                               void send();

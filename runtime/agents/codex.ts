@@ -60,7 +60,8 @@ function runCodexSession(options: AgentSessionOptions, inspect?: (result: CodexC
     threadId = "",
     turnId = "",
     finished = false,
-    stopped = false;
+    stopped = false,
+    adoptStartedTurn = false;
   let stderr = "",
     shutdownTimer: ReturnType<typeof setTimeout> | undefined;
   const pending = new Map<
@@ -428,8 +429,29 @@ function runCodexSession(options: AgentSessionOptions, inspect?: (result: CodexC
         });
     }
   };
+  const adoptTurn = (id: string | undefined) => {
+    if (finished) return;
+    turnId = id || turnId;
+    if (!turnId) throw new Error("Codex did not return a turn ID.");
+    for (const event of earlyTurnMeasurements.splice(0)) {
+      if (finished) break;
+      notification(event.method, event.params);
+    }
+  };
   const notification = (method: string, params: Json) => {
     if (params.threadId && threadId && params.threadId !== threadId) return;
+    if (
+      method === "turn/started" &&
+      adoptStartedTurn &&
+      !turnId &&
+      threadId &&
+      params.threadId === threadId &&
+      params.turn?.id
+    ) {
+      adoptStartedTurn = false;
+      adoptTurn(params.turn.id);
+      return;
+    }
     if (params.turnId && turnId && params.turnId !== turnId) return;
     const collaborationItem =
       ["item/started", "item/completed"].includes(method) &&
@@ -729,6 +751,32 @@ function runCodexSession(options: AgentSessionOptions, inspect?: (result: CodexC
       modelMeasurement(thread.model, "codex-thread");
       emit({ type: "session", sessionId: threadId });
       emit({ type: "prompted" });
+      const command = options.slashCommand;
+      if (command?.name === "goal" && command.args) {
+        await request("thread/goal/set", {
+          threadId,
+          objective: command.args,
+          status: "active",
+          origin: "user",
+        });
+        emit({ type: "message", role: "system", text: `Goal set: ${command.args}` });
+      }
+      if (command?.name === "review") {
+        const review = await request("review/start", {
+          threadId,
+          target: command.args
+            ? { type: "custom", instructions: command.args }
+            : { type: "uncommittedChanges" },
+        });
+        adoptTurn(review.turn?.id);
+        return;
+      }
+      if (command?.name === "compact") {
+        // Compaction runs as its own turn, announced by turn/started.
+        adoptStartedTurn = true;
+        await request("thread/compact/start", { threadId });
+        return;
+      }
       const turn = await request("turn/start", {
         threadId,
         input: codexInput(options),
@@ -738,12 +786,7 @@ function runCodexSession(options: AgentSessionOptions, inspect?: (result: CodexC
         approvalsReviewer: reviewer,
         cwd: options.cwd,
       });
-      turnId = turn.turn?.id || turnId;
-      if (!turnId) throw new Error("Codex did not return a turn ID.");
-      for (const event of earlyTurnMeasurements.splice(0)) {
-        if (finished) break;
-        notification(event.method, event.params);
-      }
+      adoptTurn(turn.turn?.id);
     } catch (error) {
       if (!finished) {
         const message =

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { isActive } from "../src/domain";
+import { isActive, UNANSWERED_MEASUREMENT_NOTE } from "../src/domain";
 import type { Evidence, Project, WorkItem } from "../src/shared";
 import { git, now, within } from "./local";
 import {
@@ -100,7 +100,10 @@ export interface EvidenceRefresh {
 const BOUND_FILES = 64,
   DIRECTORY_MEMBERS = 200,
   HASHED_BYTES = 2 * 1024 * 1024,
-  QUALIFICATION_READ_MS = 12_000;
+  // Only a silent engine stops a measurement. A cold engine connection can
+  // take several seconds on its first revision read, and that answer is
+  // still wanted: the route must come from measured code whenever it can.
+  SILENT_ENGINE_MS = 120_000;
 export const qualificationRequestFingerprint = (task: WorkItem) =>
   createHash("sha256")
     .update(
@@ -411,7 +414,7 @@ export async function collectEvidence(
     };
 
   const deadline = new AbortController();
-  const timeout = setTimeout(() => deadline.abort(), QUALIFICATION_READ_MS);
+  const timeout = setTimeout(() => deadline.abort(), SILENT_ENGINE_MS);
   const stopped = new Promise<undefined>((done) => {
     deadline.signal.addEventListener("abort", () => done(undefined), {
       once: true,
@@ -671,7 +674,7 @@ export async function collectEvidence(
           ? "The source or graph changed while the task was measured. Measure again to use one revision."
           : ((binding && staleNote(binding)) ??
             (deadline.signal.aborted
-              ? "The code context check reached its time limit. The route uses the evidence collected so far."
+              ? UNANSWERED_MEASUREMENT_NOTE
               : !symbols.length
                 ? "No source anchors matched. The route remains provisional and starts above the fast tier."
                 : incomplete
