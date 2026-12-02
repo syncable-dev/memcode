@@ -1,14 +1,14 @@
 {
   "bundles": {
     "macos-aarch64": {
-      "id": "e5bb92c56-beta.1-devid-14c7d61f8086",
-      "engineVersion": "1.2.22",
+      "id": "2007ef971-beta.1-devid-cc04805db101",
+      "engineVersion": "1.2.23",
       "purpose": "memcode-engine-beta",
       "platform": "macos",
       "arch": "aarch64",
-      "url": "https://d12b8r6xagt10r.cloudfront.net/releases/memtrace-engine/e5bb92c56/e5bb92c56-beta.1-devid-14c7d61f8086-macos-aarch64-14c7d61f8086f0d2.zip",
-      "sha256": "14c7d61f8086f0d24698bdfe7c692522840b966cc288ec79329d359190072b76",
-      "bytes": 74017099,
+      "url": "https://d12b8r6xagt10r.cloudfront.net/releases/memtrace-engine/2007ef971/2007ef971-beta.1-devid-cc04805db101-macos-aarch64-cc04805db10103c1.zip",
+      "sha256": "cc04805db10103c14b16e6e38b3984f9ba460413a9a066ea2ff446537a56b5c2",
+      "bytes": 80171412,
       "files": [
         {
           "name": "BETA-USAGE.txt",
@@ -17,8 +17,8 @@
         },
         {
           "name": "ENGINE-PROVENANCE.json",
-          "sha256": "6ea1f57a4bf62462fc14b0c62f791e078279c511b6b8bdff07f8db57644496b6",
-          "bytes": 3300
+          "sha256": "d94671c05125a13c262a671b28d4c6e18dde6abf9a69748f781246e1f56935c2",
+          "bytes": 3146
         },
         {
           "name": "LICENSE",
@@ -37,60 +37,60 @@
         },
         {
           "name": "THIRD-PARTY-NOTICES.txt",
-          "sha256": "8b6b2440f7b60a79adfb1026eb790db6f91c469d606c5cab2777d30750a32f5a",
-          "bytes": 10819
+          "sha256": "032e7b39efcc24440d75491641ef4fbbbfecc79c29730b756dc0396a3043b315",
+          "bytes": 10978
         },
         {
           "name": "memcore-server",
-          "sha256": "3519dc2b9ae7d30bfb720a65b4803569f222cbc8edf84309a6aad6634e7676d9",
-          "bytes": 22436656
+          "sha256": "3d72616659663a36a775085f80a0d2c6be47ef8cd8becb09a5428b7ddcaa7dc0",
+          "bytes": 30630848
         },
         {
           "name": "memcortex-daemon",
-          "sha256": "3b72fffd5085443fe04a058565d20ac11d1913c7127b1c41bc31020b8bb4312f",
-          "bytes": 41142752
+          "sha256": "4271ccc32cc062ae6a1ab1fbb8b543a8865339d5cf7c8df2f4a708b0449277f5",
+          "bytes": 41778816
         },
         {
           "name": "memcortex-mcp",
-          "sha256": "d774c0e787a10006fcb6925f67ba872068f038d2e5f32107fd3d52222b10a542",
-          "bytes": 10547184
+          "sha256": "8915ac1f83393bb686bb778c3ebe82e5e0c7c41b0f677d125f0709eb85c7c67f",
+          "bytes": 10710608
         },
         {
           "name": "memtrace",
-          "sha256": "ad2ecbb1ea06c675ac15ae598b0932d464338ba9bf110b9de2cd5372584bd18c",
-          "bytes": 167333552
+          "sha256": "68ed826dd98ff01097934ffac3f6ca8912b950a84af2c0aaab0d889e5ce7a81c",
+          "bytes": 174719520
         }
       ]
     },
     "windows-x86_64": {
-      "id": "e5bb92c56-beta.1",
-      "engineVersion": "1.2.22",
+      "id": "2007ef971-beta.1",
+      "engineVersion": "1.2.23",
       "purpose": "memcode-engine-beta",
       "platform": "windows",
       "arch": "x86_64",
-      "url": "https://d12b8r6xagt10r.cloudfront.net/releases/memtrace-engine/e5bb92c56/e5bb92c56-beta.1-windows-x86_64-db2c5551a4efd9ee.zip",
-      "sha256": "db2c5551a4efd9eea60834bc829933cac265b082c421feec4fdc658344c0b694",
-      "bytes": 74052277,
+      "url": "https://d12b8r6xagt10r.cloudfront.net/releases/memtrace-engine/2007ef971/2007ef971-beta.1-windows-x86_64-a280ac73a2760bef.zip",
+      "sha256": "a280ac73a2760bef0105bb3c0699d353a7ada2bcb3f0ee86e7473f4fd59e741e",
+      "bytes": 81911858,
       "files": [
         {
           "name": "memtrace.exe",
-          "sha256": "63123eabec4aa79926f104163d26abb922277ab6b5726064cffc351faa1b56b8",
-          "bytes": 192130560
+          "sha256": "180d4feaedc5bad21ff397935ea8e1cdded407f8cbd51a0d0629d64d63adb71c",
+          "bytes": 204506112
         },
         {
           "name": "memcore-server.exe",
-          "sha256": "2a07bd56570da76d2a65ecbbec287aadaf1be092335f37f80d4dd150c98efd24",
-          "bytes": 23914496
+          "sha256": "57d6e70b4f26798df46c171002951c59751bfe8f677467c9fe3e5ce1022d8bd3",
+          "bytes": 34771968
         },
         {
           "name": "memcortex-daemon.exe",
-          "sha256": "92c67ca7a3d5d7621247c0810321d6746210d968f05c0145b64f465480cfa26a",
-          "bytes": 17356800
+          "sha256": "5464b50d2d8b116405db8798862a0a45fa88d7a5544cc32e659fb79d64fb537b",
+          "bytes": 17963520
         },
         {
           "name": "memcortex-mcp.exe",
-          "sha256": "f440da4d245335a1f2db3a3e32d586f0be6a225cf5d9d4f6be9cc70594f32b73",
-          "bytes": 9394688
+          "sha256": "7b8a095e0e84f78f6dc8f5c67e7e59b76f27cac0a4c14fab3eba2534be5385e1",
+          "bytes": 9538560
         },
         {
           "name": "onnxruntime.dll",
@@ -149,13 +149,13 @@
         },
         {
           "name": "THIRD-PARTY-NOTICES.txt",
-          "sha256": "d25f8a043fb6686f7c8ce08733d91114391873fa8af6ee3e0e63a438bc550e38",
-          "bytes": 12665
+          "sha256": "c1fc522cb90690914a28b8d191bb672d655cc142a69941bf4b495e2783b5947c",
+          "bytes": 12825
         },
         {
           "name": "ENGINE-PROVENANCE.json",
-          "sha256": "2db3319263c28c0e166fe319a8894877f6f0ba39ec43f1468b61b9cf590d38ba",
-          "bytes": 7406
+          "sha256": "c7678b459a99bacb32740653889bbe0a57ba020cc2d46d4d877ff03ba09232c1",
+          "bytes": 7596
         }
       ]
     }
