@@ -381,8 +381,8 @@ merged code is not part of this check; the pull request sheet does that.
 
 When one of two overlapping goals merges, the other is marked **Needs update** with the
 shared files, unless it has brought a newer base in since they were last compared. Its
-card says to bring the base in before merging, and **Merge pull request** waits until
-it has. Update from dev clears the mark; for real conflicts, **Have a worker resolve it**
+card says to bring the base in before merging, and **Merge PR into dev** waits until
+it has. **Bring dev into this goal** clears the mark; for real conflicts, **Have a worker resolve it**
 does. Only the merge waits, never the work. The same wait applies to any goal marked
 Needs update with files, and to a goal made to depend on one that hasn't merged yet. A
 merge made on GitHub itself is not held.
