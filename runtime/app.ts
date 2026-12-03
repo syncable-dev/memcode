@@ -127,7 +127,8 @@ import {
   isCodeReviewTask,
 } from "../src/code-review-workflow";
 import { epicAnalysisProject } from "./epic-checkout";
-import { retireShippedGoal } from "./shipped-goal";
+import { retireShippedGoal, retryShippedGoalCleanup } from "./shipped-goal";
+import { GoalStandings, registerGoalStandings } from "./goal-standing";
 import { createReadonlyReviewAgent } from "./review-agent";
 import { SpeechManager, registerSpeech } from "./speech";
 import { speechSettingsSchema } from "../src/speech";
@@ -1793,6 +1794,32 @@ export async function createRuntime(
     },
   });
   registerGoalUpdates(register, goalUpdates);
+  // Where each goal's code is, for the Roadmap, and a shipped branch's tidy-up tried again.
+  registerGoalStandings(
+    register,
+    new GoalStandings({
+      state,
+      changed,
+      noticeMerges: (projectId) =>
+        pullRequests.noticeMerges((goal) => goal.projectId === projectId),
+      openWebPage: (url) => host.call<void>("open_inbox_link", { url }),
+      retryCleanup: (epicId) => {
+        const goal = state().epics.find((item) => item.id === epicId);
+        if (!goal) throw Error("Goal not found.");
+        return retryShippedGoalCleanup(state(), epicId, {
+          dataDir: store.dir,
+          releaseGoalEngine: (_goal, task) =>
+            task.run.analysisProjectId
+              ? engine.releaseEpic(epicAnalysisProject(project(task.projectId), task))
+              : Promise.resolve(),
+          importHistory: async (request) => {
+            const result = await engine.call(project(goal.projectId), "import_goal_history", { ...request });
+            return result.imported;
+          },
+        });
+      },
+    }),
+  );
   workers.turnEnded = (task) => goalUpdates.workerEnded(task);
   register("retrieval:status", z.undefined(), () => retrieval.status());
   register("retrieval:setup", z.undefined(), () => retrieval.install());

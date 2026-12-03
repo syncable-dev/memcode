@@ -180,7 +180,7 @@ test("a goal whose work has started keeps its branch", async () => {
     } as WorkItem);
     await assert.rejects(
       () => f.call("goal:start-fresh", { id: started.id }),
-      /Goal 3 already has work on feature\/goal-3\. Use Update from dev to bring in newer work\./,
+      /Goal 3 already has work on feature\/goal-3\. Use Bring dev into this goal for newer work\./,
     );
     assert.equal(started.branch, "feature/goal-3");
   } finally {
