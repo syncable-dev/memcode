@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { git } from "../runtime/local";
 import { EpicWorkspace } from "../runtime/epic-workspace";
 import { shipBranch } from "../runtime/goal-branch";
+import { GoalPublisher } from "../runtime/goal-publish";
+import { GoalUpdates } from "../runtime/goal-updates";
 import { createPullRequestService } from "../runtime/pull-request";
 import { retireShippedGoal } from "../runtime/shipped-goal";
 import { applyBoard, boardOf } from "../runtime/sharing/board/board";
@@ -320,6 +322,86 @@ test("two computers that start a goal before they have heard of each other can b
         assert.equal(made.pushed, true, `${task.run.branch}`);
       }
     }
+  } finally {
+    await t.end();
+  }
+});
+
+test("on a project that publishes, a second computer joins the goal's published branch", async () => {
+  const t = await team();
+  try {
+    const a = await t.computer("a-publishes");
+    const b = await t.computer("b-publishes");
+    const publisherOf = (c: Computer) =>
+      new GoalPublisher({
+        state: () => c.state,
+        changed: async () => {},
+        readChanges: async (task) =>
+          ({ checkpoints: [{ files: [{ path: `${task.id}.ts` }] }] }) as never,
+        updates: new GoalUpdates({ state: () => c.state, changed: async () => {} }),
+      });
+    for (const c of [a, b]) {
+      c.state.sharedProjectLinks = [
+        { projectId: "p1", sharedProjectId: "s1" } as SharedProjectLink,
+      ];
+      c.project.publishAtFinish = true;
+    }
+    const mine = await a.work(a.task("t1", "Show the total"));
+    mine.run.finishedAt = AT;
+    await publisherOf(a).workerEnded(mine);
+    assert.equal(a.goal.publishing?.state, "published");
+
+    // The shared board tells the second computer which branch the goal is on.
+    b.goal.branch = a.goal.branch;
+    b.goal.baseRevision = a.goal.baseRevision;
+    const theirs = await b.work(b.task("t2", "Pay by card"));
+    theirs.run.finishedAt = AT;
+
+    assert.equal(theirs.run.branch, mine.run.branch);
+    assert.equal(b.goal.boardBranch, undefined);
+    assert.equal(
+      await readFile(join(theirs.run.workspace!, "t1.ts"), "utf8"),
+      "export const t1 = 1;\n",
+      "the first computer's finished work is in the second one's folder",
+    );
+
+    await publisherOf(b).workerEnded(theirs);
+    await git(a.root, ["fetch", "origin"]);
+    const published = await git(a.root, [
+      "log",
+      "--format=%s",
+      `origin/main..origin/${mine.run.branch}`,
+    ]);
+    assert.deepEqual(published.split("\n").sort(), ["T1: Show the total", "T2: Pay by card"]);
+
+    // Back on the first computer, the next worker starts with the second one's work in its folder.
+    const next = await a.work(a.task("t3", "Send a receipt"));
+    assert.equal(
+      await readFile(join(next.run.workspace!, "t2.ts"), "utf8"),
+      "export const t2 = 1;\n",
+    );
+  } finally {
+    await t.end();
+  }
+});
+
+test("a goal's branch that isn't on the remote yet is not joined: the second computer gets its own", async () => {
+  const t = await team();
+  try {
+    const a = await t.computer("a-unpublished");
+    const b = await t.computer("b-unpublished");
+    for (const c of [a, b]) {
+      c.state.sharedProjectLinks = [
+        { projectId: "p1", sharedProjectId: "s1" } as SharedProjectLink,
+      ];
+      c.project.publishAtFinish = true;
+    }
+    const mine = await a.work(a.task("t1", "Show the total"));
+    b.goal.branch = a.goal.branch;
+    b.goal.baseRevision = a.goal.baseRevision;
+    const theirs = await b.work(b.task("t2", "Pay by card"));
+    assert.notEqual(theirs.run.branch, mine.run.branch);
+    assert.equal(b.goal.boardBranch?.branch, mine.run.branch);
   } finally {
     await t.end();
   }

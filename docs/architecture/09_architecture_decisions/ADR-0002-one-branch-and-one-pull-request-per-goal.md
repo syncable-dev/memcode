@@ -112,13 +112,19 @@ Not chosen:
   already has, and ready-on-accept. Verified against two clones of one remote in tests,
   not yet on two real computers.
 
+- 2026-12-03: decision 1. A computer that starts a task on a goal whose branch is on the
+  shared board joins that branch from the remote (`joinPublishedBranch`, called from
+  `EpicWorkspace.prepareBranch`), and a worker that starts in a quiet goal folder gets
+  teammates' published work first (`bringInTeamWork`). A two-computer test publishes
+  from one, joins and publishes from the other, and starts the next worker on the first
+  (`tests/goal-ships-often.test.ts`).
+
 ## Still to build
 
-- Decision 1 for a goal that two computers start independently: the second computer has
-  to adopt the branch on the shared board instead of naming one of its own
-  (`runtime/goal-branch.ts`, `runtime/epic-workspace.ts`, `runtime/sharing/board`).
-- Fetching a goal's branch when a teammate opens it, and showing its tasks and changes
-  from the fetched branch instead of the copy sent through MemSync.
+- Two computers that both start a goal before either has published still get a branch
+  each: the first to publish wins the name, and the other's work has to be brought over.
+- Fetching a goal's branch when a teammate only opens it to review, and showing its
+  tasks and changes from the fetched branch instead of the copy sent through MemSync.
 - Decision 5 for someone else's task: a fix worker on the reviewer's computer.
 - Publishing while a follow-up is queued for the same task: the turn's end publishes
   before the queue is dispatched, which has not been checked under load.

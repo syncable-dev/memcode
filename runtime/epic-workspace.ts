@@ -14,8 +14,10 @@ import {
   quickChangesBranchName,
   type BranchStrategy,
 } from "./branch-strategy";
+import { isOnBranch } from "../src/goal-work";
 import { git, now } from "./local";
 import { openGoalFor, worksHere } from "./goal-branch";
+import { bringInTeamWork, joinPublishedBranch } from "./goal-publish";
 import { ensureLocalRuntimeIgnored } from "./project-repository";
 import { enterEpicCheckout } from "./epic-checkout";
 import { realpath } from "node:fs/promises";
@@ -126,6 +128,11 @@ export class EpicWorkspace {
         branch,
         shippedBefore,
       );
+      // A running worker's files never change under it: only into a quiet folder.
+      const quiet = !this.state().tasks.some(
+        (other) => other.id !== task.id && isOnBranch(other, { id: epic.id, branch }) && isActive(other),
+      );
+      if (project.publishAtFinish && quiet) await bringInTeamWork(checkout.workspace, branch);
       const canonical = await realpath(project.path);
       epic.branch = branch;
       epic.baseRevision ??= await git(checkout.workspace, [
@@ -212,6 +219,11 @@ export class EpicWorkspace {
     const shared = !!this.state().sharedProjectLinks?.some(
       (link) => link.projectId === project.id,
     );
+    // On a project that publishes, a goal has one branch: the one on the remote is joined.
+    if (elsewhere && project.publishAtFinish && (await joinPublishedBranch(path, elsewhere))) {
+      delete epic.boardBranch;
+      return;
+    }
     // The goal's own name is taken by its first branch; what comes later is named by
     // the task that begins it. On a shared project every branch is: two computers can
     // start the same goal before either has heard of the other.

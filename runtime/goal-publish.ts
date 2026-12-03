@@ -134,6 +134,36 @@ async function fetchBranch(cwd: string, remote: string, branch: string): Promise
   return git(cwd, ["rev-parse", ref]);
 }
 
+/**
+ * Makes a goal's branch that another computer published this computer's too, so both
+ * work on the one branch. False when the remote doesn't have it, or can't be reached:
+ * the goal then gets a branch of its own here, as before.
+ */
+export async function joinPublishedBranch(cwd: string, branch: string): Promise<boolean> {
+  const remote = await primaryRemote(cwd);
+  if (!remote) return false;
+  const theirs = await fetchBranch(cwd, remote, branch).catch(() => undefined);
+  if (!theirs) return false;
+  await git(cwd, ["branch", "--track", branch, `refs/remotes/${remote}/${branch}`]);
+  return true;
+}
+
+/**
+ * Before a worker starts in a goal's folder that nobody is editing: what teammates
+ * published comes in. Work that would conflict, or that uncommitted edits are in the way
+ * of, is left for when the task finishes, where its worker reconciles it.
+ */
+export async function bringInTeamWork(cwd: string, branch: string): Promise<boolean> {
+  try {
+    const remote = await primaryRemote(cwd);
+    const theirs = remote ? await fetchBranch(cwd, remote, branch) : undefined;
+    if (!theirs || (await isAncestor(cwd, theirs, "HEAD"))) return false;
+    return (await mergeOrUndo(cwd, theirs, `${remote}/${branch}`)).length === 0;
+  } catch {
+    return false;
+  }
+}
+
 const isAncestor = (cwd: string, commit: string, of: string) =>
   git(cwd, ["merge-base", "--is-ancestor", commit, of]).then(
     () => true,

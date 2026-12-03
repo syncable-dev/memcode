@@ -146,10 +146,21 @@ Work that isn't committed and that the incoming changes would overwrite holds th
 publish, with the reason in the drawer. Turned off, or on a personal project, nothing
 is pushed without a click that lists the steps.
 
-Not built yet: a second computer still starts a goal on a branch of its own unless
-the goal's branch was brought there with Git; a finding on someone else's task is sent
-to their worker, not fixed here; and workers on different computers don't hear what the
-others are changing until a task finishes.
+**A second computer joins the goal's branch.** The shared board says which branch a
+goal is on. When a task of that goal starts on a computer that doesn't have the branch,
+MemCode fetches it from the remote and works on it (`joinPublishedBranch`), so both
+computers publish to the one branch and its one pull request. A branch that isn't on
+the remote yet can't be joined: the goal then gets a branch of its own there, as on a
+project that doesn't publish.
+
+**Before a worker starts**, in a goal folder nobody is editing, what teammates published
+is fetched and merged in (`bringInTeamWork`). Work that would conflict is left for when
+the task finishes, where its worker reconciles it.
+
+Not built yet: a goal's branch is fetched when work starts there, not when a teammate
+only opens it to review; a finding on someone else's task is sent to their worker, not
+fixed here; and workers on different computers don't hear what the others are changing
+until a task finishes.
 
 ## Each goal works in its own space
 
