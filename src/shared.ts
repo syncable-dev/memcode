@@ -499,6 +499,8 @@ export interface AppState {
   /** What each worker is changing right now, and what it changed lately. */
   fleetDeclarations?: import("./fleet").FleetDeclaration[];
   pullRequests?: import("./pull-request").EpicPullRequest[];
+  /** Open goals that change the same files, and what the people chose about them. */
+  goalOverlaps?: import("./goal-overlap").GoalOverlapRecord[];
   fleetProposals?: FleetProposal[];
   qualitySnapshots: QualitySnapshot[];
   cycles: Cycle[];
@@ -1074,6 +1076,23 @@ export interface MemCodeAPI extends CodeReviewAPI {
   }>;
   /** Takes an update that still conflicts out again. */
   undoGoalUpdate(epicId: string): Promise<void>;
+  /** Open goals that change the same files; compared again first when `refresh` is set. */
+  goalOverlaps(
+    projectId: string,
+    refresh?: boolean,
+  ): Promise<import("./goal-overlap").GoalOverlapReport>;
+  /** Records a choice about two goals that change the same files, or takes it back. */
+  chooseGoalOverlap(input: {
+    projectId: string;
+    id: string;
+    choice: import("./goal-overlap").OverlapChoiceKind | "clear";
+    epicId?: string;
+  }): Promise<import("./goal-overlap").GoalOverlapReport>;
+  /** Merges both goals' pull requests onto their base in a temporary checkout. */
+  checkMergeOrder(input: {
+    projectId: string;
+    id: string;
+  }): Promise<import("./goal-overlap").GoalOverlapReport>;
   setHandoffAttribution(
     attribution: import("./handoff").HandoffAttribution,
   ): Promise<void>;

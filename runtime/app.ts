@@ -91,6 +91,7 @@ import {
 import { GoalUpdates, registerGoalUpdates, stillResolving } from "./goal-updates";
 import { GoalPlacement, registerGoalPlacement } from "./goal-placement";
 import { GoalPlanner, registerGoalPlanner } from "./goal-planner";
+import { GoalOverlaps, registerGoalOverlaps } from "./goal-overlap";
 import { readWorkerChanges as readGoalChanges } from "./changes";
 import { registerConnections } from "./worker-connections";
 import { TeamSyncClient } from "./team/client";
@@ -1794,6 +1795,8 @@ export async function createRuntime(
   });
   registerGoalUpdates(register, goalUpdates);
   workers.turnEnded = (task) => goalUpdates.workerEnded(task);
+  // Open goals that change the same files; it also makes the merge of such a goal wait.
+  registerGoalOverlaps(register, new GoalOverlaps({ state, changed, readChanges: readGoalChanges }), handlers);
   register("retrieval:status", z.undefined(), () => retrieval.status());
   register("retrieval:setup", z.undefined(), () => retrieval.install());
   register(

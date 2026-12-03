@@ -448,6 +448,10 @@ export async function installNativeBridge(): Promise<void> {
     updateGoalFromBase: (epicId) => call("epic:update-from-base", { epicId }),
     resolveGoalUpdate: (epicId) => call("epic:resolve-update", { epicId }),
     undoGoalUpdate: (epicId) => call("epic:undo-update", { epicId }),
+    goalOverlaps: (projectId, refresh) =>
+      call("epic:overlaps", { projectId, ...(refresh ? { refresh } : {}) }),
+    chooseGoalOverlap: (input) => call("epic:choose-overlap", input),
+    checkMergeOrder: (input) => call("epic:check-merge-order", input),
     placeWork: (projectId, request) =>
       call("goal:place", { projectId, request }),
     planGoal: (input) => call("goal:plan", input),
