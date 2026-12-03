@@ -45,6 +45,7 @@ import {
 } from "../goal-work";
 import { Modal } from "./Dialogs";
 import { DeleteAction } from "./DeleteAction";
+import { GoalOverlap } from "./GoalOverlap";
 
 interface Props {
   project: Project;
@@ -420,6 +421,7 @@ export function Roadmap({
                               .catch((error: Error) => notify(error.message))
                           }
                         />
+                        <GoalOverlap epic={epic} epics={allEpics} tasks={tasks} pullRequests={pullRequests} notify={notify} />
                         {repository && (
                           <GoalBranchRow
                             standing={goalBranchStanding(epic, started, base)}

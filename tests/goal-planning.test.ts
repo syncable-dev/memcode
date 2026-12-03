@@ -225,6 +225,11 @@ test("the planner asks the chosen harness read-only, with the request and the re
   assert.match(policy, /One task is the default/, "a clear change stays one task");
   assert.match(policy, /built, tested and reviewed on their own/, "tasks split on separate outcomes");
   assert.match(policy, /Two tasks may change the same file/, "sharing a file is no reason to merge tasks");
+  assert.match(
+    policy,
+    /Consumed by: .*Interface: .*Check: .*say so before building a second version/,
+    "tasks that share an interface agree on who calls it, its shape and one check",
+  );
   assert.match(policy, /one task for each listed part/, "a request that lists its parts keeps them");
   assert.match(policy, /No standalone tasks for tests/, "no padding tasks");
   assert.match(policy, /One outcome is one goal, however large/, "separate goals only for separate outcomes");
