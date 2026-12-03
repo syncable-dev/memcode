@@ -6,10 +6,13 @@ import {
   ChevronDown,
   Circle,
   FileCode2,
+  FileWarning,
   GitBranch,
   ListChecks,
   MessageSquare,
+  Paperclip,
   Play,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -31,6 +34,18 @@ import {
   type CodeReviewSummary,
   type StoryReviewRun,
 } from "../code-review";
+import {
+  codeSpans,
+  findingExpression,
+  fixRequestSummary,
+  groupFindings,
+  observationDraft,
+  refreshSelection,
+  refreshSummary,
+  reviewHasFindings,
+  sendFindingsLabel,
+  type SelectionRefresh,
+} from "../review-findings";
 import MessageMarkdown from "./MessageMarkdown";
 import ReviewQualityComparison from "./ReviewQualityComparison";
 import ReviewFindingDecision from "./ReviewFindingDecision";
@@ -52,7 +67,29 @@ const provenanceLabel = {
   yaml: "Project rules",
   cross_module: "Cross-module analysis",
   online: "Live repository check",
+  observation: "Added from a written observation",
 };
+const clock = (at: string) =>
+  new Date(at).toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+type RefreshNotice = SelectionRefresh | { unfinished: number };
+interface ObservationForm {
+  messageId?: string;
+  title: string;
+  text: string;
+  path: string;
+  line: string;
+}
+interface EvidenceForm {
+  command: string;
+  exitCode: string;
+  revision: string;
+  log: string;
+}
 function ReviewEvidence({ value }: { value: CodeReviewEvidence }) {
   if (Array.isArray(value))
     return (
@@ -128,13 +165,24 @@ export function CodeReview({
     [selected, setSelected] = useState<string[]>([]),
     [expanded, setExpanded] = useState<string>(),
     [dismissedOpen, setDismissedOpen] = useState(false),
-    [discussed, setDiscussed] = useState<string>();
+    [discussed, setDiscussed] = useState<string>(),
+    [openGroups, setOpenGroups] = useState<string[]>([]),
+    [refreshNotice, setRefreshNotice] = useState<RefreshNotice>(),
+    [observation, setObservation] = useState<ObservationForm>(),
+    [evidence, setEvidence] = useState<EvidenceForm>();
   const thread = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const currentTask = useRef(task.id);
   const actionEpoch = useRef(0);
   const selectedRun = useRef<string | undefined>(undefined);
+  const selectedIds = useRef<string[]>([]);
+  const previousRun = useRef<StoryReviewRun | null>(null);
+  /** A selection made on a replaced review, waiting for the new review's findings. */
+  const pendingSelection = useRef<
+    { findings: CodeReviewFinding[]; ids: string[] } | undefined
+  >(undefined);
   currentTask.current = task.id;
+  selectedIds.current = selected;
   useEffect(() => {
     actionEpoch.current += 1;
     setBusy(false);
@@ -146,6 +194,12 @@ export function CodeReview({
     setExpanded(undefined);
     setDismissedOpen(false);
     setDiscussed(undefined);
+    setOpenGroups([]);
+    setRefreshNotice(undefined);
+    setObservation(undefined);
+    setEvidence(undefined);
+    pendingSelection.current = undefined;
+    previousRun.current = null;
   }, [task.id]);
   useEffect(() => {
     let alive = true;
@@ -182,10 +236,38 @@ export function CodeReview({
   }, [run?.messages.length, run?.messages.at(-1)?.text]);
   useEffect(() => {
     if (selectedRun.current !== run?.id) {
+      // A refreshed review replaces this one. Hold the selection until the new
+      // findings are in, then keep only what still matches.
+      const before = previousRun.current;
+      pendingSelection.current =
+        before && run && selectedIds.current.length
+          ? { findings: before.findings, ids: selectedIds.current }
+          : undefined;
       selectedRun.current = run?.id;
       setSelected([]);
       setExpanded(undefined);
       setDismissedOpen(false);
+      setRefreshNotice(undefined);
+      setObservation(undefined);
+      setEvidence(undefined);
+    }
+    previousRun.current = run;
+    const pending = pendingSelection.current;
+    if (pending && run) {
+      const ready = reviewHasFindings(run);
+      if (ready === undefined) return;
+      pendingSelection.current = undefined;
+      if (!ready) {
+        setRefreshNotice({ unfinished: pending.ids.length });
+        return;
+      }
+      const refreshed = refreshSelection(
+        pending.findings,
+        pending.ids,
+        activeCodeReviewFindings(run),
+      );
+      setSelected(refreshed.selected);
+      setRefreshNotice(refreshed);
       return;
     }
     const active = new Set(
@@ -196,7 +278,7 @@ export function CodeReview({
         ? ids
         : ids.filter((id) => active.has(id)),
     );
-  }, [run?.id, run?.findingDispositions]);
+  }, [run?.id, run?.state, run?.findings, run?.findingDispositions]);
   const action = async (operation: () => Promise<unknown>) => {
     const taskId = task.id,
       epoch = ++actionEpoch.current;
@@ -293,6 +375,263 @@ export function CodeReview({
       notify("Finding reopened for review.");
     }
     return saved;
+  };
+  const requestFixes = () => {
+    if (!run || !api.requestCodeReviewFixes) return;
+    const ids = [...selected];
+    void action(async () => {
+      await api.requestCodeReviewFixes!(task.id, run.id, ids);
+      setSelected([]);
+      // The refresh note described a selection that has now been sent.
+      setRefreshNotice(undefined);
+      notify(
+        `Sent ${ids.length === 1 ? "1 finding" : `${ids.length} findings`} to the ${task.identifier} worker.`,
+      );
+    });
+  };
+  /** Starts a finding from a reviewer message, or from the part of it the person selected. */
+  const startObservation = (messageId: string, fullText: string) => {
+    const article = thread.current?.querySelector(
+      `[data-message-id="${CSS.escape(messageId)}"]`,
+    );
+    const selection = window.getSelection();
+    const picked =
+      article &&
+      selection &&
+      !selection.isCollapsed &&
+      article.contains(selection.anchorNode) &&
+      article.contains(selection.focusNode)
+        ? selection.toString().trim()
+        : "";
+    const draft = observationDraft(
+      picked || fullText,
+      run?.snapshot.files.map((file) => file.path) ?? [],
+    );
+    setObservation({
+      messageId,
+      title: draft.title,
+      text: draft.text,
+      path: draft.path ?? "",
+      line: draft.line ? String(draft.line) : "",
+    });
+  };
+  const observationLine = observation?.line.trim()
+      ? Number(observation.line.trim())
+      : undefined,
+    observationValid =
+      !!observation?.title.trim() &&
+      !!observation.text.trim() &&
+      (observationLine === undefined ||
+        (Number.isInteger(observationLine) &&
+          observationLine > 0 &&
+          !!observation.path.trim()));
+  const addObservation = () => {
+    if (!run || !observation || !observationValid || !api.addCodeReviewFinding)
+      return;
+    const input = {
+      title: observation.title.trim(),
+      text: observation.text.trim(),
+      ...(observation.path.trim() ? { path: observation.path.trim() } : {}),
+      ...(observationLine !== undefined ? { line: observationLine } : {}),
+      ...(observation.messageId ? { messageId: observation.messageId } : {}),
+    };
+    let added: string | undefined;
+    void action(async () => {
+      const updated = await api.addCodeReviewFinding!(task.id, run.id, input);
+      added = updated.findings.at(-1)?.id;
+    }).then((saved) => {
+      if (!saved) return;
+      setObservation(undefined);
+      if (added) setSelected((ids) => [...new Set([...ids, added!])]);
+      notify("Added as a finding and selected.");
+    });
+  };
+  const exitCode = evidence?.exitCode.trim() ? Number(evidence.exitCode.trim()) : NaN,
+    evidenceValid =
+      !!evidence?.command.trim() &&
+      Number.isInteger(exitCode) &&
+      !!evidence.revision.trim();
+  const attachEvidence = () => {
+    if (!run || !evidence || !evidenceValid || !api.attachCodeReviewTestEvidence)
+      return;
+    const input = {
+      command: evidence.command.trim(),
+      exitCode,
+      revision: evidence.revision.trim(),
+      ...(evidence.log.trim() ? { log: evidence.log } : {}),
+    };
+    void action(() =>
+      api.attachCodeReviewTestEvidence!(task.id, run.id, input),
+    ).then((saved) => {
+      if (!saved) return;
+      setEvidence(undefined);
+      notify("Test evidence attached to this review.");
+    });
+  };
+  /** One finding row. Inside a rule group the matched code leads, since the rule is shared. */
+  const renderFinding = (finding: CodeReviewFinding, nested: boolean) => {
+    const expression = findingExpression(finding),
+      note = finding.provenance === "observation",
+      sentAt = run?.fixRequests
+        ?.filter((request) =>
+          request.findings.some((item) => item.id === finding.id),
+        )
+        .at(-1)?.at,
+      location = finding.path
+        ? `${finding.path}${finding.line ? `:${finding.line}` : ""}`
+        : undefined;
+    return (
+      <article
+        key={finding.id}
+        className={
+          [expanded === finding.id ? "expanded" : "", nested ? "nested" : ""]
+            .filter(Boolean)
+            .join(" ") || undefined
+        }
+      >
+        <div className="code-review-finding-line">
+          <input
+            type="checkbox"
+            aria-label={`Select finding: ${finding.title}${nested && location ? ` at ${location}` : ""}`}
+            checked={selected.includes(finding.id)}
+            onChange={(event) =>
+              setSelected((ids) =>
+                event.target.checked
+                  ? [...ids, finding.id]
+                  : ids.filter((id) => id !== finding.id),
+              )
+            }
+          />
+          <button
+            className="code-review-finding-title"
+            aria-expanded={expanded === finding.id}
+            onClick={() =>
+              setExpanded(expanded === finding.id ? undefined : finding.id)
+            }
+          >
+            {!nested && (
+              <span
+                className={`code-review-severity ${note ? "note" : finding.severity}`}
+              >
+                {note ? "note" : finding.severity}
+              </span>
+            )}
+            {nested && expression ? (
+              <code className="code-review-match">{expression}</code>
+            ) : (
+              <strong>{nested ? location ?? finding.title : finding.title}</strong>
+            )}
+            {sentAt && (
+              <span
+                className="code-review-sent-tag"
+                title={`Sent to the worker ${clock(sentAt)}`}
+              >
+                Sent
+              </span>
+            )}
+            <ChevronDown size={13} />
+          </button>
+        </div>
+        {!nested && expression && (
+          <code className="code-review-match standalone" title={expression}>
+            {expression}
+          </code>
+        )}
+        {finding.path && (
+          <button
+            className="code-review-file"
+            onClick={() => onOpenSource(finding.path!, finding.line)}
+          >
+            <FileCode2 size={11} />
+            {location}
+            <ArrowRight size={11} />
+          </button>
+        )}
+        {expanded === finding.id && run && (
+          <div className="code-review-finding-detail">
+            <div className="code-review-finding-origin">
+              <ShieldCheck size={11} />
+              {finding.provenance
+                ? provenanceLabel[finding.provenance]
+                : "Review finding"}
+              {finding.locationScope === "affected-code" && (
+                <span>Affected consumer</span>
+              )}
+              {finding.addedBy && (
+                <span>
+                  Added by {finding.addedBy.actor.name} ·{" "}
+                  {clock(finding.addedBy.at)}
+                </span>
+              )}
+            </div>
+            <MessageMarkdown
+              text={finding.explanation}
+              onOpenLink={(href) => onOpenSource(href)}
+            />
+            {finding.evidenceData !== undefined ? (
+              <details className="code-review-structured-evidence">
+                <summary>
+                  Recorded evidence <ChevronDown size={11} />
+                </summary>
+                <div>
+                  <ReviewEvidence value={finding.evidenceData} />
+                  {finding.evidenceTruncated && (
+                    <p>
+                      Evidence was limited at capture. Inspect the source for
+                      the full context.
+                    </p>
+                  )}
+                </div>
+              </details>
+            ) : (
+              finding.evidence && <blockquote>{finding.evidence}</blockquote>
+            )}
+            {finding.locationScope === "affected-code" &&
+              !!finding.relatedCapturedPaths?.length && (
+                <p className="code-review-related-change">
+                  Connected task changes:{" "}
+                  {finding.relatedCapturedPaths.join(", ")}. This consumer is
+                  affected code, not a file authored by this task.
+                </p>
+              )}
+            {finding.recommendation && (
+              <p>
+                <strong>Next step</strong> {finding.recommendation}
+              </p>
+            )}
+            <div className="code-review-finding-actions">
+              <button
+                className="text-button"
+                onClick={() => onOpenChanges(finding)}
+              >
+                See in changes <ArrowRight size={12} />
+              </button>
+              <button
+                className="text-button"
+                onClick={() => {
+                  setDiscussed(finding.id);
+                  setDraft(
+                    `Explain the finding “${finding.title}”${finding.path ? ` in ${finding.path}` : ""}.`,
+                  );
+                  composer.current?.focus();
+                }}
+              >
+                Discuss finding <MessageSquare size={12} />
+              </button>
+            </div>
+            <ReviewFindingDecision
+              run={run}
+              finding={finding}
+              disabled={dispositionDisabled || !api.dismissCodeReviewFinding}
+              onDismiss={(reason, explanation) =>
+                dismissFinding(finding, reason, explanation)
+              }
+              onReopen={() => reopenFinding(finding)}
+            />
+          </div>
+        )}
+      </article>
+    );
   };
   return (
     <section className="code-review-workspace" aria-label="Task code review">
@@ -542,6 +881,13 @@ export function CodeReview({
                         ? "Some verification is unavailable"
                         : "All recorded checks passed"}
                   </small>
+                  {!!run.attachedEvidence?.length && (
+                    <small>
+                      {run.attachedEvidence.length === 1
+                        ? "1 test run attached by a person"
+                        : `${run.attachedEvidence.length} test runs attached by people`}
+                    </small>
+                  )}
                 </div>
               </div>
             </div>
@@ -581,24 +927,111 @@ export function CodeReview({
                       working ||
                       !api.requestCodeReviewFixes
                     }
-                    onClick={() =>
-                      void action(async () => {
-                        await api.requestCodeReviewFixes!(
-                          task.id,
-                          run.id,
-                          selected,
-                        );
-                        setSelected([]);
-                        notify(
-                          "Selected findings sent to the implementation worker.",
-                        );
-                      })
-                    }
+                    onClick={requestFixes}
                   >
-                    Request fixes <ArrowRight size={12} />
+                    {sendFindingsLabel(selected.length)}{" "}
+                    <ArrowRight size={12} />
                   </button>
                 )}
               </header>
+              {refreshNotice && (
+                <div className="code-review-refresh" role="status">
+                  <RefreshCw size={12} />
+                  <div>
+                    {"unfinished" in refreshNotice ? (
+                      <strong>
+                        The new review didn’t finish, so your{" "}
+                        {refreshNotice.unfinished === 1
+                          ? "selected finding"
+                          : `${refreshNotice.unfinished} selected findings`}{" "}
+                        couldn’t be checked. Select again when it completes.
+                      </strong>
+                    ) : (
+                      <>
+                        <strong>{refreshSummary(refreshNotice)}</strong>
+                        <ul>
+                          {refreshNotice.kept.map(({ before, after, moved }) => (
+                            <li key={after.id}>
+                              <Check size={10} /> {after.title}
+                              {after.path && (
+                                <span>
+                                  {" "}
+                                  · {after.path}
+                                  {after.line ? `:${after.line}` : ""}
+                                  {moved && before.line
+                                    ? ` (was line ${before.line})`
+                                    : ""}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                          {refreshNotice.gone.map((finding) => (
+                            <li key={finding.id} className="gone">
+                              <X size={10} /> {finding.title}
+                              {finding.path && (
+                                <span>
+                                  {" "}
+                                  · {finding.path}
+                                  {finding.line ? `:${finding.line}` : ""}
+                                </span>
+                              )}{" "}
+                              no longer appears. It was unselected.
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                  </div>
+                  <button
+                    aria-label="Dismiss refresh summary"
+                    onClick={() => setRefreshNotice(undefined)}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
+              {!!run.fixRequests?.length && (
+                <ul className="code-review-sent" aria-label="Sent to the worker">
+                  {run.fixRequests
+                    .slice(-3)
+                    .reverse()
+                    .map((request) => (
+                      <li key={request.id}>
+                        <ArrowRight size={11} />
+                        <span>
+                          <strong>{fixRequestSummary(request)}</strong>{" "}
+                          <time dateTime={request.at}>{clock(request.at)}</time>
+                          {request.actor ? ` · by ${request.actor.name}` : ""}
+                        </span>
+                      </li>
+                    ))}
+                </ul>
+              )}
+              {!!run.coverage.patchGaps?.length && (
+                <div className="code-review-gaps" role="status">
+                  <FileWarning size={13} />
+                  <div>
+                    <strong>
+                      {run.coverage.patchGaps.length === 1
+                        ? "One changed file is not in this review."
+                        : `${run.coverage.patchGaps.length} changed files are not in this review.`}{" "}
+                      Check {run.coverage.patchGaps.length === 1 ? "it" : "them"}{" "}
+                      yourself.
+                    </strong>
+                    <ul>
+                      {run.coverage.patchGaps.map((gap) => (
+                        <li key={gap.path}>
+                          Patch not captured for{" "}
+                          <button onClick={() => onOpenSource(gap.path)}>
+                            {gap.path}
+                          </button>
+                          : {gap.reason}.
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
               {!findings.length ? (
                 <div className="code-review-clear">
                   <ShieldCheck size={22} />
@@ -625,141 +1058,80 @@ export function CodeReview({
                 </div>
               ) : (
                 <div className="code-review-findings">
-                  {findings.map((finding) => (
-                    <article
-                      key={finding.id}
-                      className={expanded === finding.id ? "expanded" : ""}
-                    >
-                      <div className="code-review-finding-line">
-                        <input
-                          type="checkbox"
-                          aria-label={`Select finding: ${finding.title}`}
-                          checked={selected.includes(finding.id)}
-                          onChange={(event) =>
-                            setSelected((ids) =>
-                              event.target.checked
-                                ? [...ids, finding.id]
-                                : ids.filter((id) => id !== finding.id),
-                            )
-                          }
-                        />
-                        <button
-                          className="code-review-finding-title"
-                          aria-expanded={expanded === finding.id}
-                          onClick={() =>
-                            setExpanded(
-                              expanded === finding.id ? undefined : finding.id,
-                            )
-                          }
-                        >
-                          <span
-                            className={`code-review-severity ${finding.severity}`}
+                  {groupFindings(findings).map((group) => {
+                    if (group.findings.length === 1)
+                      return renderFinding(group.findings[0], false);
+                    const open = openGroups.includes(group.key),
+                      ids = group.findings.map((finding) => finding.id),
+                      chosen = ids.filter((id) => selected.includes(id)).length;
+                    return (
+                      <section
+                        key={group.key}
+                        className={`code-review-finding-group${open ? " open" : ""}`}
+                      >
+                        <div className="code-review-finding-line">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select all ${ids.length} findings: ${group.title}`}
+                            checked={chosen === ids.length}
+                            ref={(element) => {
+                              if (element)
+                                element.indeterminate =
+                                  chosen > 0 && chosen < ids.length;
+                            }}
+                            onChange={(event) =>
+                              setSelected((current) =>
+                                event.target.checked
+                                  ? [...new Set([...current, ...ids])]
+                                  : current.filter((id) => !ids.includes(id)),
+                              )
+                            }
+                          />
+                          <button
+                            className="code-review-finding-title"
+                            aria-expanded={open}
+                            onClick={() =>
+                              setOpenGroups((keys) =>
+                                open
+                                  ? keys.filter((key) => key !== group.key)
+                                  : [...keys, group.key],
+                              )
+                            }
                           >
-                            {finding.severity}
-                          </span>
-                          <strong>{finding.title}</strong>
-                          <ChevronDown size={13} />
-                        </button>
-                      </div>
-                      {finding.path && (
-                        <button
-                          className="code-review-file"
-                          onClick={() =>
-                            onOpenSource(finding.path!, finding.line)
-                          }
-                        >
-                          <FileCode2 size={11} />
-                          {finding.path}
-                          {finding.line ? `:${finding.line}` : ""}
-                          <ArrowRight size={11} />
-                        </button>
-                      )}
-                      {expanded === finding.id && (
-                        <div className="code-review-finding-detail">
-                          <div className="code-review-finding-origin">
-                            <ShieldCheck size={11} />
-                            {finding.provenance
-                              ? provenanceLabel[finding.provenance]
-                              : "Review finding"}
-                            {finding.locationScope === "affected-code" && (
-                              <span>Affected consumer</span>
-                            )}
-                          </div>
-                          <MessageMarkdown
-                            text={finding.explanation}
-                            onOpenLink={(href) => onOpenSource(href)}
-                          />
-                          {finding.evidenceData !== undefined ? (
-                            <details className="code-review-structured-evidence">
-                              <summary>
-                                Recorded evidence <ChevronDown size={11} />
-                              </summary>
-                              <div>
-                                <ReviewEvidence value={finding.evidenceData} />
-                                {finding.evidenceTruncated && (
-                                  <p>
-                                    Evidence was limited at capture. Inspect the
-                                    source for the full context.
-                                  </p>
-                                )}
-                              </div>
-                            </details>
-                          ) : (
-                            finding.evidence && (
-                              <blockquote>{finding.evidence}</blockquote>
-                            )
-                          )}
-                          {finding.locationScope === "affected-code" &&
-                            !!finding.relatedCapturedPaths?.length && (
-                              <p className="code-review-related-change">
-                                Connected task changes:{" "}
-                                {finding.relatedCapturedPaths.join(", ")}. This
-                                consumer is affected code, not a file authored
-                                by this task.
-                              </p>
-                            )}
-                          {finding.recommendation && (
-                            <p>
-                              <strong>Next step</strong>{" "}
-                              {finding.recommendation}
-                            </p>
-                          )}
-                          <div className="code-review-finding-actions">
-                            <button
-                              className="text-button"
-                              onClick={() => onOpenChanges(finding)}
+                            <span
+                              className={`code-review-severity ${group.severity}`}
                             >
-                              See in changes <ArrowRight size={12} />
-                            </button>
-                            <button
-                              className="text-button"
-                              onClick={() => {
-                                setDiscussed(finding.id);
-                                setDraft(
-                                  `Explain the finding “${finding.title}”${finding.path ? ` in ${finding.path}` : ""}.`,
-                                );
-                                composer.current?.focus();
-                              }}
-                            >
-                              Discuss finding <MessageSquare size={12} />
-                            </button>
-                          </div>
-                          <ReviewFindingDecision
-                            run={run}
-                            finding={finding}
-                            disabled={
-                              dispositionDisabled ||
-                              !api.dismissCodeReviewFinding
-                            }
-                            onDismiss={(reason, explanation) =>
-                              dismissFinding(finding, reason, explanation)
-                            }
-                            onReopen={() => reopenFinding(finding)}
-                          />
+                              {group.severity}
+                            </span>
+                            <strong>{group.title}</strong>
+                            <span className="code-review-group-count">
+                              {chosen ? `${chosen} of ${ids.length}` : ids.length}
+                            </span>
+                            <ChevronDown size={13} />
+                          </button>
                         </div>
-                      )}
-                    </article>
-                  ))}
+                        {group.reason && (
+                          <p className="code-review-group-reason">
+                            <span>Why</span>{" "}
+                            {codeSpans(group.reason).map((part, index) =>
+                              part.code ? (
+                                <code key={index}>{part.text}</code>
+                              ) : (
+                                part.text
+                              ),
+                            )}
+                          </p>
+                        )}
+                        {open && (
+                          <div className="code-review-group-items">
+                            {group.findings.map((finding) =>
+                              renderFinding(finding, true),
+                            )}
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
                 </div>
               )}
               {dismissedFindings.length > 0 && (
@@ -920,10 +1292,30 @@ export function CodeReview({
                         <div>
                           <strong>{check.name}</strong>
                           {check.detail && <p>{check.detail}</p>}
+                          {check.command && (
+                            <code className="code-review-check-command">
+                              {check.command}
+                            </code>
+                          )}
+                          {(check.command || check.revision) && (
+                            <p className="code-review-check-facts">
+                              {check.exitCode !== undefined &&
+                                (check.exitCode === null
+                                  ? "No exit code"
+                                  : `Exit ${check.exitCode}`)}
+                              {check.revision?.commit &&
+                                ` · Tested ${check.revision.commit.slice(0, 12)} with this task’s changes`}
+                              {check.revision?.source &&
+                                ` · source ${check.revision.source.slice(0, 12)}`}
+                              {check.at && ` · ${clock(check.at)}`}
+                            </p>
+                          )}
                         </div>
                         <span>
                           {check.state === "unavailable"
-                            ? "Not run"
+                            ? check.linked === false
+                              ? "Not linked"
+                              : "Not run"
                             : check.state}
                         </span>
                       </li>
@@ -934,7 +1326,136 @@ export function CodeReview({
                       <div>No linked verification has been recorded.</div>
                     </li>
                   )}
+                  {(run.attachedEvidence ?? []).map((item) => (
+                    <li
+                      key={item.id}
+                      className={`attached ${item.exitCode === 0 ? "passed" : "failed"}`}
+                    >
+                      <Paperclip size={11} />
+                      <div>
+                        <strong>Test run attached by {item.actor.name}</strong>
+                        <code className="code-review-check-command">
+                          {item.command}
+                        </code>
+                        <p className="code-review-check-facts">
+                          Exit {item.exitCode} · Tested {item.revision} ·{" "}
+                          {clock(item.at)}
+                        </p>
+                        <p>Ran outside MemCode. MemCode did not run or verify it.</p>
+                        {item.log && (
+                          <details className="code-review-check-log">
+                            <summary>
+                              Log <ChevronDown size={11} />
+                            </summary>
+                            <pre>{item.log}</pre>
+                          </details>
+                        )}
+                      </div>
+                      <span>{item.exitCode === 0 ? "exit 0" : "failed"}</span>
+                    </li>
+                  ))}
                 </ul>
+                {evidence ? (
+                  <form
+                    className="code-review-evidence-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      attachEvidence();
+                    }}
+                  >
+                    <strong>Attach a test run from outside MemCode</strong>
+                    <label>
+                      Command
+                      <input
+                        value={evidence.command}
+                        maxLength={2000}
+                        placeholder="cargo test --workspace"
+                        onChange={(event) =>
+                          setEvidence({ ...evidence, command: event.target.value })
+                        }
+                      />
+                    </label>
+                    <div className="code-review-form-row">
+                      <label>
+                        Exit code
+                        <input
+                          value={evidence.exitCode}
+                          inputMode="numeric"
+                          placeholder="0"
+                          onChange={(event) =>
+                            setEvidence({
+                              ...evidence,
+                              exitCode: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Tested revision
+                        <input
+                          value={evidence.revision}
+                          maxLength={200}
+                          onChange={(event) =>
+                            setEvidence({
+                              ...evidence,
+                              revision: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                    <label>
+                      Log <small>Optional</small>
+                      <textarea
+                        value={evidence.log}
+                        maxLength={20000}
+                        placeholder="Paste the test output"
+                        onChange={(event) =>
+                          setEvidence({ ...evidence, log: event.target.value })
+                        }
+                      />
+                    </label>
+                    <p>
+                      It is saved with this review and labelled as attached by
+                      you. It does not count as a MemCode check.
+                    </p>
+                    <div className="code-review-form-actions">
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => setEvidence(undefined)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        className="button primary small"
+                        disabled={!evidenceValid || busy}
+                      >
+                        Attach evidence
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <button
+                    className="text-button code-review-attach"
+                    disabled={
+                      !canStartReview ||
+                      busy ||
+                      working ||
+                      !api.attachCodeReviewTestEvidence
+                    }
+                    onClick={() =>
+                      setEvidence({
+                        command: "",
+                        exitCode: "",
+                        revision: run.snapshot.commit ?? "",
+                        log: "",
+                      })
+                    }
+                  >
+                    <Paperclip size={11} /> Attach test evidence
+                  </button>
+                )}
               </section>
             </div>
             <details className="code-review-coverage">
@@ -1149,7 +1670,11 @@ export function CodeReview({
             run.messages
               .filter((message) => message.role !== "tool")
               .map((message) => (
-                <article key={message.id} className={message.role}>
+                <article
+                  key={message.id}
+                  className={message.role}
+                  data-message-id={message.id}
+                >
                   <div>
                     <strong>
                       {message.role === "user"
@@ -1170,6 +1695,24 @@ export function CodeReview({
                     text={message.text}
                     onOpenLink={(href) => onOpenSource(href)}
                   />
+                  {message.role === "assistant" &&
+                    run?.state === "completed" && (
+                      <button
+                        className="text-button code-review-make-finding"
+                        disabled={
+                          !canStartReview ||
+                          busy ||
+                          working ||
+                          !api.addCodeReviewFinding
+                        }
+                        title="Select part of this answer first to use only that part."
+                        // Read the selection before the click can clear it.
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => startObservation(message.id, message.text)}
+                      >
+                        <Plus size={11} /> Make it a finding
+                      </button>
+                    )}
                 </article>
               ))
           ) : (
@@ -1189,6 +1732,81 @@ export function CodeReview({
         </div>
         {run?.reviewer?.note && (
           <p className="code-review-conversation-note">{run.reviewer.note}</p>
+        )}
+        {observation && (
+          <form
+            className="code-review-observation"
+            aria-label="New finding from the reviewer's answer"
+            onSubmit={(event) => {
+              event.preventDefault();
+              addObservation();
+            }}
+          >
+            <div>
+              <strong>New finding</strong>
+              <button
+                type="button"
+                aria-label="Cancel the new finding"
+                onClick={() => setObservation(undefined)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+            <label>
+              Title
+              <input
+                value={observation.title}
+                maxLength={240}
+                onChange={(event) =>
+                  setObservation({ ...observation, title: event.target.value })
+                }
+              />
+            </label>
+            <label>
+              What to fix
+              <textarea
+                value={observation.text}
+                maxLength={8000}
+                onChange={(event) =>
+                  setObservation({ ...observation, text: event.target.value })
+                }
+              />
+            </label>
+            <div className="code-review-form-row">
+              <label>
+                File <small>Optional</small>
+                <input
+                  value={observation.path}
+                  maxLength={1000}
+                  list="code-review-captured-files"
+                  onChange={(event) =>
+                    setObservation({ ...observation, path: event.target.value })
+                  }
+                />
+              </label>
+              <label className="narrow">
+                Line
+                <input
+                  value={observation.line}
+                  inputMode="numeric"
+                  onChange={(event) =>
+                    setObservation({ ...observation, line: event.target.value })
+                  }
+                />
+              </label>
+            </div>
+            <datalist id="code-review-captured-files">
+              {run?.snapshot.files.map((file) => (
+                <option key={file.path} value={file.path} />
+              ))}
+            </datalist>
+            <button
+              className="button primary small"
+              disabled={!observationValid || busy}
+            >
+              Add finding
+            </button>
+          </form>
         )}
         <div className="code-review-composer">
           {discussionFinding && (
@@ -1245,7 +1863,7 @@ export function CodeReview({
             </button>
           </div>
         </div>
-        <footer>Discuss here. Request fixes when you’re ready.</footer>
+        <footer>Discuss here. Send findings to the worker when you’re ready.</footer>
       </aside>
     </section>
   );

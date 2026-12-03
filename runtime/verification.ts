@@ -282,6 +282,11 @@ export async function runTaskVerification(
     sessionId,
     ...counts,
     exitCode,
+    command: {
+      program: input.program,
+      args: [...input.args],
+      ...(input.cwd ? { cwd: input.cwd } : {}),
+    },
     source: "memcode_check",
     startedAt,
     finishedAt: now(),

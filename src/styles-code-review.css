@@ -1714,3 +1714,316 @@
   line-height: 1.6;
   margin-bottom: 10px;
 }
+
+/* Review actions, freshness, rule groups, patch gaps and test evidence. */
+.code-review-refresh,
+.code-review-gaps {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 12px 16px 0;
+  padding: 10px 12px;
+  border-radius: 7px;
+  font-size: 10px;
+  line-height: 1.7;
+}
+.code-review-refresh {
+  border: 1px solid #d8e8dc;
+  background: #f3f9f2;
+  color: #557d63;
+}
+.code-review-gaps {
+  border: 1px solid #e6e3d3;
+  background: #fcfaf1;
+  color: #8a7550;
+}
+.code-review-refresh > svg,
+.code-review-gaps > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.code-review-refresh > div,
+.code-review-gaps > div {
+  flex: 1;
+  min-width: 0;
+}
+.code-review-refresh strong,
+.code-review-gaps strong {
+  font-weight: 500;
+}
+.code-review-refresh ul,
+.code-review-gaps ul {
+  list-style: none;
+  margin: 5px 0 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.code-review-refresh li.gone {
+  color: #9a8257;
+}
+.code-review-refresh li span {
+  font-family: var(--mono);
+  font-size: 9px;
+}
+.code-review-refresh > button {
+  padding: 0;
+  display: flex;
+  color: inherit;
+}
+.code-review-gaps li > button {
+  padding: 0;
+  font: 9px var(--mono);
+  color: #6c9480;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.code-review-sent {
+  list-style: none;
+  margin: 12px 16px 0;
+  padding: 0;
+  font-size: 10px;
+  line-height: 1.7;
+  color: #6f8a77;
+}
+.code-review-sent li {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.code-review-sent li > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: #38866a;
+}
+.code-review-sent strong {
+  font-weight: 500;
+  color: #4d7d63;
+}
+.code-review-sent time {
+  color: #92a18b;
+}
+.code-review-findings > section + article,
+.code-review-findings > article + section,
+.code-review-findings > section + section {
+  border-top: 1px solid #edf1e9;
+}
+.code-review-finding-group {
+  padding: 13px 16px;
+}
+.code-review-group-count {
+  flex-shrink: 0;
+  margin-top: 1px;
+  font: 8px var(--mono);
+  color: #92a18b;
+  background: #f0f5eb;
+  padding: 2px 5px;
+  border-radius: 3px;
+}
+.code-review-group-reason {
+  margin: 6px 0 0 22px;
+  font-size: 9px;
+  line-height: 1.6;
+  color: #7b8f80;
+}
+.code-review-group-reason > span {
+  font: 7px var(--mono);
+  text-transform: uppercase;
+  color: #8ba08d;
+  margin-right: 4px;
+}
+.code-review-group-reason code {
+  font: 8.5px var(--mono);
+  color: #4f6655;
+}
+.code-review-group-items {
+  margin: 10px 0 0 22px;
+  border-left: 1px solid #e3ebe0;
+}
+.code-review-group-items > article {
+  padding: 9px 0 9px 12px;
+}
+.code-review-group-items > article + article {
+  border-top: 1px solid #f0f3eb;
+}
+.code-review-group-items > article .code-review-finding-detail,
+.code-review-group-items > article .code-review-file {
+  margin-left: 22px;
+}
+.code-review-match {
+  flex: 1;
+  min-width: 0;
+  font: 9px/1.65 var(--mono);
+  color: #456c57;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.code-review-match.standalone {
+  display: block;
+  margin: 6px 0 0 22px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #f0f6ed;
+  max-width: calc(100% - 22px);
+}
+.code-review-severity.note {
+  background: #e7f7f0;
+  color: #008c7c;
+}
+.code-review-sent-tag {
+  flex-shrink: 0;
+  margin-top: 1px;
+  font: 7px var(--mono);
+  text-transform: uppercase;
+  padding: 3px 5px;
+  border-radius: 3px;
+  background: #e7f7f0;
+  color: #38866a;
+}
+.code-review-check-command {
+  display: block;
+  margin-top: 6px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: #f5f9f3;
+  font: 8px/1.6 var(--mono);
+  color: #456c57;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.code-review-checks li p.code-review-check-facts {
+  font-family: var(--mono);
+}
+.code-review-checks li.attached > svg {
+  color: #6c9480;
+}
+.code-review-checks li.attached.failed > svg {
+  color: #b48c63;
+}
+.code-review-check-log {
+  margin-top: 6px;
+}
+.code-review-check-log > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-size: 8px;
+  color: #608572;
+  list-style: none;
+}
+.code-review-check-log > summary::-webkit-details-marker {
+  display: none;
+}
+.code-review-check-log pre {
+  margin: 6px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 7px 8px;
+  border-radius: 4px;
+  background: #f5f9f3;
+  font: 8px/1.6 var(--mono);
+  color: #5d7b67;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-review-attach {
+  margin: 10px 17px 14px;
+  font-size: 10px;
+}
+.code-review-evidence-form,
+.code-review-observation {
+  display: grid;
+  gap: 9px;
+  font-size: 9px;
+  color: #73876d;
+}
+.code-review-evidence-form {
+  margin: 0;
+  padding: 13px 17px 15px;
+  border-top: 1px solid #edf1e8;
+}
+.code-review-observation {
+  margin: 0 13px 10px;
+  padding: 11px;
+  border: 1px solid #cde4d2;
+  border-radius: 9px;
+  background: #f6fbf5;
+}
+.code-review-observation > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.code-review-observation > div:first-child > button {
+  padding: 2px;
+  display: flex;
+  color: #789583;
+}
+.code-review-evidence-form > strong,
+.code-review-observation strong {
+  font-size: 10px;
+  font-weight: 500;
+  color: #4d7d63;
+}
+.code-review-evidence-form label,
+.code-review-observation label {
+  display: grid;
+  gap: 4px;
+}
+.code-review-evidence-form label small,
+.code-review-observation label small {
+  color: #9ca58f;
+  margin-left: 4px;
+}
+.code-review-evidence-form input,
+.code-review-evidence-form textarea,
+.code-review-observation input,
+.code-review-observation textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 10px;
+  color: #456c57;
+}
+.code-review-evidence-form textarea,
+.code-review-observation textarea {
+  min-height: 64px;
+  max-height: 200px;
+  resize: vertical;
+  line-height: 1.6;
+}
+.code-review-evidence-form > p {
+  margin: 0;
+  font-size: 8px;
+  line-height: 1.6;
+  color: #9ca58f;
+}
+.code-review-form-row {
+  display: flex;
+  gap: 8px;
+}
+.code-review-form-row > label {
+  flex: 1;
+  min-width: 0;
+}
+.code-review-form-row > label.narrow {
+  flex: 0 0 64px;
+}
+.code-review-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+}
+.code-review-observation > button {
+  justify-self: end;
+}
+.code-review-make-finding {
+  margin-top: 6px;
+  font-size: 9px;
+}

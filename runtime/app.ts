@@ -2021,6 +2021,39 @@ export async function createRuntime(
       return codeReviews.accept(taskId, runId, reason);
     },
   );
+  register(
+    "code-review:add-finding",
+    reviewRun
+      .extend({
+        title: z.string().max(240),
+        text: z.string().max(8000),
+        path: z.string().max(1000).optional(),
+        line: z.number().int().positive().optional(),
+        messageId: identifier.optional(),
+      })
+      .strict(),
+    ({ taskId, runId, ...input }) => {
+      requireReviewLane(taskId);
+      refuseRunElsewhere(taskId);
+      return codeReviews.addObservation(taskId, runId, input);
+    },
+  );
+  register(
+    "code-review:attach-evidence",
+    reviewRun
+      .extend({
+        command: z.string().max(2000),
+        exitCode: z.number().int(),
+        revision: z.string().max(200),
+        log: z.string().max(20000).optional(),
+      })
+      .strict(),
+    ({ taskId, runId, ...input }) => {
+      requireReviewLane(taskId);
+      refuseRunElsewhere(taskId);
+      return codeReviews.attachTestEvidence(taskId, runId, input);
+    },
+  );
   registerPlanningControls(register, state, project, changed);
   registerIntelligence(register, state, project, changed, engine, analyze);
   registerLocalAnalysis(register, project, engine, async (item, repoId) => {
