@@ -185,7 +185,7 @@ export class GoalUpdates {
       delete epic.resolving;
       await this.deps.changed();
       throw new Error(
-        `The merge of ${base} was ended in the goal's folder. Its files are as they were left there. Update from ${base} again.`,
+        `The merge of ${base} was ended in the goal's folder. Its files are as they were left there. Bring ${base} into this goal again.`,
       );
     }
     if (merging) {

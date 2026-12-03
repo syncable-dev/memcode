@@ -672,7 +672,13 @@ export function App() {
   }> = [
     { id: "board", label: "Workspace", icon: LayoutGrid },
     { id: "inbox", label: "Inbox", icon: InboxIcon },
-    { id: "roadmap", label: "Roadmap", icon: Route, count: epics.length },
+    {
+      id: "roadmap",
+      label: "Roadmap",
+      icon: Route,
+      // Open goals, as the Roadmap's header counts them; shipped ones are listed apart.
+      count: epics.filter((epic) => !epic.closedAt).length,
+    },
     {
       id: "cycles",
       label: "Cycles",
@@ -1141,6 +1147,7 @@ export function App() {
               createRequest={createEpicRequest}
               onCreateRequestConsumed={() => setCreateEpicRequest(0)}
               pullRequests={state.pullRequests}
+              pullRequestChecks={state.pullRequestChecks}
               openPullRequest={setPullRequestEpic}
               repository={repository}
               onEpicCreated={(epic) => {
