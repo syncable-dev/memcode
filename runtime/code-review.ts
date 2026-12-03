@@ -10,8 +10,12 @@ import {
   reviewFindingDisposition,
   type CodeReviewDismissalReason,
   type CodeReviewFinding,
+  type CodeReviewFixRequest,
+  type CodeReviewObservationInput,
+  type CodeReviewTestEvidenceInput,
   type StoryReviewRun,
 } from "../src/code-review";
+import { fixRequestSummary } from "../src/review-findings";
 import type { StoryAuthor } from "../src/story-comments";
 import {
   attributedReviewPaths,
@@ -106,6 +110,41 @@ const bindFindingEvidence = (run: StoryReviewRun) => {
 };
 class ReviewStopped extends Error {}
 class ReviewSourceChanged extends Error {}
+type WorkerCheck = NonNullable<WorkItem["run"]["checks"]>;
+/** A recorded command as one line a person can copy. */
+function commandLine(command: NonNullable<WorkerCheck["command"]>): string {
+  return [command.program, ...command.args]
+    .map((part) =>
+      /^[\w@%+=:,./\\-]+$/.test(part) ? part : JSON.stringify(part),
+    )
+    .join(" ");
+}
+/** Why a check that did run is not linked to the reviewed source. */
+function unlinkedReason(
+  task: WorkItem,
+  capture: StoryReviewCapture,
+  check: WorkerCheck,
+): string {
+  if (check.timedOut) return "it timed out before finishing.";
+  if (check.runId !== task.run.changeRunId)
+    return "it ran for an earlier worker pass, not the one under review.";
+  if (check.revision !== task.changesRevision)
+    return "this task's changes moved on after it ran.";
+  if (
+    !capture.sourceBinding ||
+    task.run.finishedSourceBinding !== capture.sourceBinding
+  )
+    return "the source changed after it ran.";
+  if (!check.linked)
+    return "the source or the worker changed while it ran, or its output was cut short.";
+  if (check.exitCode === null) return "it did not report an exit code.";
+  if (check.passed === null || check.failed === null)
+    return "its output had no test report MemCode could read.";
+  return "it reported no tests.";
+}
+const observationLimit = 50,
+  evidenceLimit = 20,
+  fixRequestHistory = 20;
 
 /** Review is a separate, read-only process. It never inherits worker shell permissions. */
 export class CodeReviewManager {
@@ -504,6 +543,14 @@ export class CodeReviewManager {
             complete: false,
           },
           checks: [],
+          // Earlier fix requests stay visible: which worker got what, and when.
+          ...(previous?.run.fixRequests?.length
+            ? {
+                fixRequests: clone(previous.run.fixRequests).slice(
+                  -fixRequestHistory,
+                ),
+              }
+            : {}),
           messages: [
             {
               id: randomUUID(),
@@ -714,6 +761,7 @@ export class CodeReviewManager {
       saved.patchTruncated = saved.patch.length < capture.patch.length;
       run.implementationRunIds = capture.implementationRunIds;
       run.coverage.limitations = [...capture.limitations];
+      run.coverage.patchGaps = [...(capture.patchGaps ?? [])];
       if (capture.patch) {
         this.checks(saved, task, capture);
         await phase(
@@ -898,6 +946,13 @@ export class CodeReviewManager {
       task.run.finishedSourceBinding === capture.sourceBinding &&
       !!capture.sourceBinding &&
       !check.timedOut;
+    const ran = check
+      ? {
+          ...(check.command ? { command: commandLine(check.command) } : {}),
+          exitCode: check.exitCode,
+          at: check.finishedAt,
+        }
+      : {};
     if (
       !linked ||
       check.passed === null ||
@@ -909,8 +964,11 @@ export class CodeReviewManager {
         {
           name: "Recorded verification",
           state: "unavailable",
-          detail:
-            "No complete check report is linked to this exact worker pass and source snapshot.",
+          detail: check
+            ? `A check ran, but ${unlinkedReason(task, capture, check)}`
+            : "No complete check report is linked to this exact worker pass and source snapshot.",
+          ...ran,
+          ...(check ? { linked: false } : {}),
         },
       ];
       saved.run.coverage.limitations.push(
@@ -923,7 +981,12 @@ export class CodeReviewManager {
         name: "Recorded verification",
         state: check.failed === 0 && check.exitCode === 0 ? "passed" : "failed",
         detail: `${check.passed} passed · ${check.failed} failed`,
-        at: check.finishedAt,
+        ...ran,
+        revision: {
+          commit: capture.snapshot.commit,
+          source: capture.sourceBinding,
+        },
+        linked: true,
       },
     ];
   }
@@ -1404,6 +1467,170 @@ export class CodeReviewManager {
         this.reviewerControllers.delete(run.id);
     }
   }
+  /** A person turns a written observation into a finding that can be selected and sent. */
+  async addObservation(
+    taskId: string,
+    runId: string,
+    input: CodeReviewObservationInput,
+  ): Promise<StoryReviewRun> {
+    const title = typeof input.title === "string" ? input.title.trim() : "",
+      text = typeof input.text === "string" ? input.text.trim() : "",
+      path =
+        typeof input.path === "string"
+          ? input.path.trim().replaceAll("\\", "/").replace(/^\.\//, "")
+          : "",
+      line = input.line;
+    if (!title || title.length > 240)
+      throw Error("Give the finding a title of up to 240 characters.");
+    if (!text || text.length > 8000)
+      throw Error("Describe the finding in 1 to 8,000 characters.");
+    if (
+      path &&
+      (path.length > 1000 ||
+        path.startsWith("/") ||
+        /^[A-Za-z]:/.test(path) ||
+        /[\x00-\x1f]/.test(path) ||
+        path.split("/").includes(".."))
+    )
+      throw Error("Use a file path inside this project.");
+    if (
+      line !== undefined &&
+      (!path || !Number.isInteger(line) || line < 1 || line > 10_000_000)
+    )
+      throw Error("A line needs a file and must be a positive whole number.");
+    return this.exclusive(taskId, async () => {
+      if (this.closed) throw Error("The local review service is closing.");
+      const current = await this.current(taskId, runId),
+        saved = clone(current),
+        task = this.task(taskId),
+        run = saved.run;
+      // The same guards as a dismissal, checked again after the source check.
+      const requireEditable = () => {
+        if (this.task(taskId) !== task)
+          throw Error("The task changed while adding this finding. Reload its review.");
+        if (!this.inReviewLane(task))
+          throw Error("Move this task to the Code review lane to add a finding.");
+        if (run.state !== "completed" || !this.quiet(task))
+          throw Error("Wait for a current completed review before adding a finding.");
+        if (this.reviewerControllers.has(runId) || run.reviewer?.state === "running")
+          throw Error("Wait for the reviewer's answer before adding a finding.");
+      };
+      requireEditable();
+      if (await this.stale(current))
+        throw Error("The source changed. Run a fresh review before adding a finding.");
+      requireEditable();
+      const message = input.messageId
+        ? run.messages.find((item) => item.id === input.messageId)
+        : undefined;
+      if (input.messageId && message?.role !== "assistant")
+        throw Error("Choose an observation from this review's conversation.");
+      if (
+        run.findings.filter((item) => item.provenance === "observation").length >=
+        observationLimit
+      )
+        throw Error("This review has reached its limit of added findings.");
+      const id = createHash("sha256")
+        .update(
+          JSON.stringify(["observation", input.messageId ?? "", title, text, path, line ?? 0]),
+        )
+        .digest("hex");
+      if (run.findings.some((item) => item.id === id))
+        throw Error("This observation is already a finding.");
+      const actor = this.hooks.actor?.(task) ?? {
+        id: "local-owner",
+        name: "Local user",
+        source: "local" as const,
+      };
+      const at = timestamp();
+      run.findings.push({
+        id,
+        title,
+        explanation: text,
+        severity: "info",
+        category: "correctness",
+        provenance: "observation",
+        ...(path ? { path } : {}),
+        ...(line !== undefined ? { line } : {}),
+        addedBy: {
+          actor: clone(actor),
+          at,
+          ...(message ? { messageId: message.id } : {}),
+        },
+      });
+      // A person asking for a change is an active finding, like any other.
+      run.outcome = "changes-requested";
+      run.messages.push({
+        id: randomUUID(),
+        role: "system",
+        at,
+        text: `Human review decision · observation added as a finding\n\n${title}${path ? ` · ${path}${line ? `:${line}` : ""}` : ""}\n\nAdded by ${actor.name}. Select it to send it to the worker. The detector findings are unchanged.`,
+      });
+      if (run.messages.length > 100)
+        run.messages.splice(1, run.messages.length - 100);
+      await this.persistDisposition(current, saved, task);
+      return clone(run);
+    });
+  }
+
+  /** Evidence from a test run outside MemCode, kept with the review and labelled as attached. */
+  async attachTestEvidence(
+    taskId: string,
+    runId: string,
+    input: CodeReviewTestEvidenceInput,
+  ): Promise<StoryReviewRun> {
+    const command =
+        typeof input.command === "string" ? input.command.trim() : "",
+      revision =
+        typeof input.revision === "string" ? input.revision.trim() : "",
+      log = typeof input.log === "string" ? input.log.trimEnd() : "";
+    if (!command || command.length > 2000)
+      throw Error("Enter the command that ran, up to 2,000 characters.");
+    if (
+      !Number.isInteger(input.exitCode) ||
+      input.exitCode < -2147483648 ||
+      input.exitCode > 4294967295
+    )
+      throw Error("Enter the exit code as a whole number.");
+    if (!revision || revision.length > 200)
+      throw Error("Enter the revision that was tested, up to 200 characters.");
+    if (log.length > 20000)
+      throw Error("Keep the log to 20,000 characters.");
+    return this.exclusive(taskId, async () => {
+      if (this.closed) throw Error("The local review service is closing.");
+      const saved = await this.current(taskId, runId),
+        task = this.task(taskId);
+      if (!terminal(saved.run))
+        throw Error("Wait for this review to finish before attaching evidence.");
+      if ((saved.run.attachedEvidence?.length ?? 0) >= evidenceLimit)
+        throw Error("This review has reached its limit of attached test runs.");
+      const actor = this.hooks.actor?.(task) ?? {
+        id: "local-owner",
+        name: "Local user",
+        source: "local" as const,
+      };
+      const evidence = {
+        id: randomUUID(),
+        command,
+        exitCode: input.exitCode,
+        revision,
+        ...(log ? { log } : {}),
+        at: timestamp(),
+        actor: clone(actor),
+      };
+      (saved.run.attachedEvidence ??= []).push(evidence);
+      saved.run.messages.push({
+        id: randomUUID(),
+        role: "system",
+        at: evidence.at,
+        text: `Test evidence attached by ${actor.name}\n\n\`${command}\` exited with ${input.exitCode} on ${revision}. It ran outside MemCode; MemCode did not run or verify it.`,
+      });
+      if (saved.run.messages.length > 100)
+        saved.run.messages.splice(1, saved.run.messages.length - 100);
+      await this.persist(saved);
+      return clone(saved.run);
+    });
+  }
+
   async requestFixes(
     taskId: string,
     runId: string,
@@ -1451,6 +1678,38 @@ export class CodeReviewManager {
           "Choose fewer findings so the implementation follow-up stays within its 20,000-character limit.",
         );
       await this.hooks.queueFixes(taskId, brief);
+      const task = this.task(taskId),
+        at = timestamp(),
+        actor = this.hooks.actor?.(task);
+      const request: CodeReviewFixRequest = {
+        id: randomUUID(),
+        at,
+        ...(actor ? { actor: clone(actor) } : {}),
+        worker: {
+          taskId,
+          identifier: task.identifier,
+          harness: task.harness,
+        },
+        findings: selected.map((finding) => ({
+          id: finding!.id,
+          title: finding!.title,
+          ...(finding!.path ? { path: finding!.path } : {}),
+          ...(finding!.line ? { line: finding!.line } : {}),
+          ...(finding!.ruleId ? { ruleId: finding!.ruleId } : {}),
+        })),
+        withInstruction: !!input.trim(),
+      };
+      saved.run.fixRequests = [...(saved.run.fixRequests ?? []), request].slice(
+        -fixRequestHistory,
+      );
+      saved.run.messages.push({
+        id: randomUUID(),
+        role: "system",
+        at,
+        text: `${fixRequestSummary(request)}\n\n${request.findings.map((finding) => `- ${finding.title}${finding.path ? ` · ${finding.path}${finding.line ? `:${finding.line}` : ""}` : ""}`).join("\n")}`,
+      });
+      if (saved.run.messages.length > 100)
+        saved.run.messages.splice(1, saved.run.messages.length - 100);
       saved.run.state = "stale";
       saved.run.coverage.complete = false;
       saved.run.note =

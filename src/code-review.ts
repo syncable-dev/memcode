@@ -39,7 +39,9 @@ export interface CodeReviewSummary {
   findingCount: number;
   phase?: CodeReviewPhaseId;
 }
-export type CodeReviewProvenance = "ast" | "yaml" | "cross_module" | "online";
+/** `observation`: a person turned a written observation into a finding. */
+export type CodeReviewProvenance =
+  "ast" | "yaml" | "cross_module" | "online" | "observation";
 export type CodeReviewEvidence =
   | null
   | boolean
@@ -87,7 +89,47 @@ export interface CodeReviewFinding {
   evidenceData?: CodeReviewEvidence;
   evidenceTruncated?: boolean;
   recommendation?: string;
+  /** Who turned a written observation into this finding, and from which message. */
+  addedBy?: { actor: StoryAuthor; at: string; messageId?: string };
 }
+/** A changed file whose patch is not in the review, completing "Patch not captured for <path>: <reason>". */
+export interface CodeReviewPatchGap {
+  path: string;
+  reason: string;
+}
+/** Findings sent back to the task's implementation worker. */
+export interface CodeReviewFixRequest {
+  id: string;
+  at: string;
+  actor?: StoryAuthor;
+  worker: { taskId: string; identifier: string; harness: Harness };
+  findings: Array<
+    Pick<CodeReviewFinding, "id" | "title" | "path" | "line" | "ruleId">
+  >;
+  withInstruction: boolean;
+}
+/** A test run from outside MemCode. MemCode did not run or verify it. */
+export interface CodeReviewTestEvidence {
+  id: string;
+  command: string;
+  exitCode: number;
+  revision: string;
+  log?: string;
+  at: string;
+  actor: StoryAuthor;
+}
+export interface CodeReviewObservationInput {
+  title: string;
+  text: string;
+  path?: string;
+  line?: number;
+  /** The review conversation message the observation came from. */
+  messageId?: string;
+}
+export type CodeReviewTestEvidenceInput = Pick<
+  CodeReviewTestEvidence,
+  "command" | "exitCode" | "revision" | "log"
+>;
 export const codeReviewDismissalReasons = [
   { id: "false-positive", label: "False positive" },
   { id: "accepted-risk", label: "Accepted risk" },
@@ -143,6 +185,13 @@ export interface CodeReviewCheck {
   state: "passed" | "failed" | "unavailable";
   detail?: string;
   at?: string;
+  /** The exact command MemCode ran, when it was recorded. */
+  command?: string;
+  exitCode?: number | null;
+  /** The commit and source fingerprint the check ran against. */
+  revision?: { commit: string | null; source: string | null };
+  /** False when a check ran but does not belong to the reviewed source. */
+  linked?: boolean;
 }
 export interface CodeReviewComparisonCoverage {
   filesMeasured: number;
@@ -198,7 +247,11 @@ export interface StoryReviewRun {
     rulesVersion?: string;
     audit?: CodeReviewEngineAudit;
   };
-  coverage: { complete: boolean; limitations: string[] };
+  coverage: {
+    complete: boolean;
+    limitations: string[];
+    patchGaps?: CodeReviewPatchGap[];
+  };
   findings: CodeReviewFinding[];
   /** Human decisions are per-run audit events; detector findings remain intact. */
   findingDispositions?: CodeReviewFindingDisposition[];
@@ -212,6 +265,10 @@ export interface StoryReviewRun {
     note?: string;
   };
   checks: CodeReviewCheck[];
+  /** Test runs from outside MemCode, attached by a person. They never count as MemCode checks. */
+  attachedEvidence?: CodeReviewTestEvidence[];
+  /** Findings sent to the implementation worker from this review, oldest first. */
+  fixRequests?: CodeReviewFixRequest[];
   messages: Message[];
   reviewer?: {
     harness: Harness;
@@ -252,6 +309,16 @@ export interface CodeReviewAPI {
     runId: string,
     reason?: string,
   ): Promise<void>;
+  addCodeReviewFinding(
+    taskId: string,
+    runId: string,
+    input: CodeReviewObservationInput,
+  ): Promise<StoryReviewRun>;
+  attachCodeReviewTestEvidence(
+    taskId: string,
+    runId: string,
+    input: CodeReviewTestEvidenceInput,
+  ): Promise<StoryReviewRun>;
 }
 
 /** Only the latest decision bound to this exact snapshot and evidence applies. */

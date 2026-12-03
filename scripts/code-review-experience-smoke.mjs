@@ -351,7 +351,7 @@ try {
   await page.locator(".review-dismissed-findings").waitFor();
   assert.equal(
     await page
-      .getByRole("button", { name: "Request fixes", exact: true })
+      .getByRole("button", { name: /^Send \d+ findings? to worker/ })
       .count(),
     0,
   );

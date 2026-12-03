@@ -3,8 +3,12 @@ import { open, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createTwoFilesPatch } from "diff";
 import type { WorkItem } from "../src/shared";
-import type { ReviewFileAttribution, StoryReviewRun } from "../src/code-review";
-import { readWorkerChanges } from "./changes";
+import type {
+  CodeReviewPatchGap,
+  ReviewFileAttribution,
+  StoryReviewRun,
+} from "../src/code-review";
+import { decodeSource, readWorkerChanges } from "./changes";
 import { checkSourceBinding } from "./verification";
 import { git, within } from "./local";
 import {
@@ -63,6 +67,8 @@ export interface StoryReviewCapture {
   baseFiles: Record<string, string>;
   implementationRunIds: string[];
   limitations: string[];
+  /** Changed files whose patch is not in `patch`, each with the reason. */
+  patchGaps?: CodeReviewPatchGap[];
   sourceBinding: string | null;
 }
 
@@ -115,13 +121,18 @@ export async function captureStoryReview(
     {
       beforeHash?: string;
       afterHash?: string;
-      binary: boolean;
       basis: ContinuousAttribution;
       discontinuous: boolean;
       segments: Array<{ beforeHash?: string; afterHash?: string }>;
     }
   >();
   const limitations = new Set<string>();
+  const patchGaps: CodeReviewPatchGap[] = [];
+  /** A changed file left out of the patch is named, never silently dropped. */
+  const gap = (path: string, reason: string, limitation: string) => {
+    patchGaps.push({ path, reason });
+    limitations.add(limitation);
+  };
   if (changes.unverifiedEdits)
     limitations.add(
       `${changes.unverifiedEdits} worker edit${changes.unverifiedEdits === 1 ? "" : "s"} could not be bound to exact before-and-after file contents. The Changes tab shows the recorded diff. Review coverage excludes those edits.`,
@@ -154,10 +165,12 @@ export async function captureStoryReview(
         );
       const previous = files.get(file.path);
       const continuous = !previous || previous.afterHash === file.beforeHash;
+      // The journal's per-save binary flag is not carried forward: older builds
+      // flagged Windows code-page text as binary, and one such save hid every
+      // later patch of the file. Binary is decided from the compared contents.
       files.set(file.path, {
         beforeHash: previous ? previous.beforeHash : file.beforeHash,
         afterHash: file.afterHash,
-        binary: (previous?.binary ?? false) || file.binary,
         basis: combineAttribution(
           previous?.basis,
           checkpoint.basis === "native-edit"
@@ -192,6 +205,8 @@ export async function captureStoryReview(
     if (!within(blobs, path))
       throw Error("A saved change blob resolves outside its journal.");
     const data = await boundedContent(path);
+    // Binary content only decides a patch gap; it is neither kept nor counted.
+    if (data.includes(0)) return data;
     bytes += data.length;
     if (data.length > 2_000_000 || bytes > 32_000_000)
       throw Error("The task exceeds the bounded review snapshot size.");
@@ -225,7 +240,13 @@ export async function captureStoryReview(
           (segment) => !segment.beforeHash || !segment.afterHash,
         ))
     ) {
-      limitations.add(
+      gap(
+        path,
+        file.segments.length > 16
+          ? "it was edited too many times alongside other workers to separate this task's part"
+          : file.basis === "legacy"
+            ? "an older change record can't separate this task's edits from other workers' edits"
+            : "it was added or deleted while other workers edited it",
         `Changes to ${path} include an intervening edit. ${file.segments.length > 16 ? "The journal exceeds the bounded 16-segment projection." : file.basis === "legacy" ? "An older scoped baseline cannot establish ownership of every edit." : "Added/deleted-file transitions cannot be projected across peer edits."} They were not attributed to this task as one patch.`,
       );
       continue;
@@ -255,13 +276,11 @@ export async function captureStoryReview(
         !current ||
         file.basis === "legacy")
     ) {
-      limitations.add(
+      gap(
+        path,
+        "it changed after this task's last recorded edit",
         `${path} changed after the task's last checkpoint. Capture its current contribution before reviewing.`,
       );
-      continue;
-    }
-    if (file.binary) {
-      limitations.add(`${path} is binary and needs a separate content review.`);
       continue;
     }
     const before = await blob(file.beforeHash),
@@ -273,24 +292,48 @@ export async function captureStoryReview(
           before: await blob(segment.beforeHash),
           after: await blob(segment.afterHash),
         });
-    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const compared = [
+      before,
+      after,
+      ...segmentBlobs.flatMap((segment) => [segment.before, segment.after]),
+      ...(needsProjection ? [current!] : []),
+    ];
+    if (compared.some((data) => data.includes(0))) {
+      gap(
+        path,
+        "it is a binary file",
+        `${path} is binary and needs a separate content review.`,
+      );
+      continue;
+    }
+    let windowsCodePage = false;
+    const decode = (data: Buffer) => {
+      const source = decodeSource(data);
+      if (!source) throw Error("Binary content cannot be read as source.");
+      if (source.encoding !== "utf-8") windowsCodePage = true;
+      return source.text;
+    };
     let oldText: string, newText: string;
     try {
-      oldText = decoder.decode(before);
-      newText = decoder.decode(after);
+      oldText = decode(before);
+      newText = decode(after);
       if (needsProjection) {
-        const currentText = decoder.decode(current!);
+        const currentText = decode(current!);
         const projection = segmentProjection
           ? projectStorySegments(
               segmentBlobs.map((segment) => ({
-                before: decoder.decode(segment.before),
-                after: decoder.decode(segment.after),
+                before: decode(segment.before),
+                after: decode(segment.after),
               })),
               currentText,
             )
           : projectStoryContribution(oldText, newText, currentText);
         if (!projection.ok) {
-          limitations.add(
+          gap(
+            path,
+            segmentProjection
+              ? "another worker edited it in between, and this task's part couldn't be separated"
+              : "it changed after this task's last recorded edit, and this task's part couldn't be separated",
             `${path} ${segmentProjection ? "includes an intervening edit" : "changed after the task's last checkpoint"}. ${projection.reason}`,
           );
           continue;
@@ -315,9 +358,17 @@ export async function captureStoryReview(
         };
       }
     } catch {
-      limitations.add(`${path} cannot be decoded as UTF-8 source.`);
+      gap(
+        path,
+        "its text could not be read",
+        `${path} cannot be decoded as source text.`,
+      );
       continue;
     }
+    if (windowsCodePage)
+      limitations.add(
+        `${path} is not UTF-8 text. Its patch was read as Windows-1252; save it as UTF-8 for an exact review.`,
+      );
     baseFiles[path] = oldText;
     const unified = createTwoFilesPatch(
       file.beforeHash ? `a/${path}` : "/dev/null",
@@ -384,5 +435,6 @@ export async function captureStoryReview(
       ...new Set(checkpoints.map((checkpoint) => checkpoint.runId)),
     ],
     limitations: [...limitations],
+    patchGaps,
   };
 }
