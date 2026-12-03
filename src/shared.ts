@@ -437,9 +437,17 @@ export interface Epic {
    * Published at a commit, or held with the reason, such as a worker still running.
    */
   publishing?: {
-    state: "published" | "held";
+    /** "broken": the work doesn't build, so it was not pushed. */
+    state: "published" | "held" | "broken";
     revision?: string;
     reason?: string;
+    /** The build and test command passed on `revision` before it was pushed. Absent: it was not checked. */
+    built?: { command: string[]; durationMs?: number };
+    /** With "broken": the end of the command's output. */
+    output?: string;
+    /** With "broken": the task whose worker was asked to fix it, and how many times in a row. */
+    taskId?: string;
+    asked?: number;
     at: string;
   };
   /** The commit of this goal's branch that merged, when newer work goes on from it. */

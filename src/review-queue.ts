@@ -128,6 +128,14 @@ function openItem(facts: ReviewFacts, goal: Epic): ReviewItem | undefined {
     ...(open ? { pullRequest } : {}),
     ...fields,
   });
+  // Finished work that doesn't build stays on this computer until someone fixes it.
+  if (goal.publishing?.state === "broken" && !goal.resolving && !readiness.active)
+    return item({
+      group: "needs-you",
+      status: "Build fails, not shared yet",
+      tone: "danger",
+      ...(goal.publishing.reason ? { detail: goal.publishing.reason } : {}),
+    });
   if (!open) {
     if (!readiness.isReady) return undefined;
     return item({

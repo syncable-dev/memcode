@@ -330,21 +330,33 @@ function PublishAtFinish({
         </div>
       </div>
     );
-  const publishing = goal.publishing;
   return (
-    <div className="acceptance-publish">
-      <p>
-        {!project.publishAtFinish
-          ? "This project's work is pushed only when you click."
-          : publishing?.state === "published"
-            ? `Published for your team at ${publishing.revision?.slice(0, 7) ?? "its latest commit"}.`
-            : (publishing?.reason ?? "Published for your team when a task finishes.")}
-      </p>
+    <div className={"acceptance-publish" + (goal.publishing?.state === "broken" ? " broken" : "")}>
+      <p>{publishingLine(project, goal.publishing)}</p>
       <button className="text-button" disabled={busy} onClick={() => void choose(!project.publishAtFinish)}>
         {project.publishAtFinish ? "Turn off" : "Publish when tasks finish"}
       </button>
+      {goal.publishing?.state === "broken" && goal.publishing.output && (
+        <details>
+          <summary>What the build said</summary>
+          <pre>{goal.publishing.output}</pre>
+        </details>
+      )}
     </div>
   );
+}
+
+/** How the goal's branch stands for the team, in one line. */
+function publishingLine(project: Project, publishing: Epic["publishing"]): string {
+  if (!project.publishAtFinish) return "This project's work is pushed only when you click.";
+  if (!publishing) return "Published for your team when a task finishes.";
+  if (publishing.state !== "published")
+    return publishing.reason ?? "Published for your team when a task finishes.";
+  const at = publishing.revision?.slice(0, 7) ?? "its latest commit";
+  const checked = publishing.built
+    ? "Built and tested first."
+    : "Not built first: set a build and test command under Checks.";
+  return [`Published for your team at ${at}.`, checked, publishing.reason].filter(Boolean).join(" ");
 }
 
 /**

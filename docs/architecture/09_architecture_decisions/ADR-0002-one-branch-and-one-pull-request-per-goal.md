@@ -65,6 +65,12 @@ between a computer and that remote; MemSync carries names and states, never code
    pushed without a click that lists the steps.
 7. **No force-push, no rewriting what is published.** A push that is refused is
    followed by a fetch, bringing the new work in, and another push.
+8. **Only work that builds is shared** (added 2026-12-04). Before the push, the project's
+   build and test command runs on the combined result. A failing build is not pushed:
+   the worker that just finished fixes it, so whoever lands second makes the combination
+   work, and teammates never receive a commit that doesn't build. Finished tasks of an
+   unfinished goal are shared; unfinished tasks never are. Without a command the work is
+   shared unchecked, and says so.
 
 Not chosen:
 
@@ -127,12 +133,20 @@ Not chosen:
   that the work is published, and a repository without draft pull requests gets an
   ordinary one.
 
+- 2026-12-04: decision 8, in `runtime/goal-build.ts` and `GoalPublisher`. The build
+  runs outside the folder's turn; a red build goes to the worker that just finished, at
+  most twice in a row; the pull request's proposed-merge check reuses the result while
+  the base has nothing newer (`builtBeforeSharing` in `runtime/pr-checks.ts`).
+
 ## Where it can still stall or mislead
 
-- **Work that merges cleanly but breaks.** Nothing builds or tests the combined result
-  before it is pushed. A teammate's finished task that doesn't compile reaches everyone
-  who starts a worker next. The check that would catch it (the build of the proposed
-  merge) runs after the push, on the pushing computer only.
+- **Work that builds but is wrong.** Decision 8 catches what the build and test command
+  catches. A project without one, or with thin tests, still shares work that breaks a
+  teammate's. Two designs that cannot both stand still need people, and Decisions are
+  not shared between computers.
+- **A cold build per publish.** The clean copy has no build cache, so each finished
+  task costs a full build (minutes for a large Rust or TypeScript project) before
+  teammates see it.
 - **A file one side deleted or renamed and the other changed.** A worker is not asked;
   the publish is held with "merge it yourself", which is a dead end for someone who
   doesn't use Git.

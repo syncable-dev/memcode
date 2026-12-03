@@ -588,6 +588,48 @@ test("the proposed merge is built with the project's command, and conflicts are 
   }
 });
 
+test("the build that ran before the work was shared stands for the proposed merge, while the base has nothing newer", async () => {
+  const f = await repository();
+  try {
+    const checks = new PrChecks({
+      state: () => f.state,
+      changed: async () => {},
+      dataDir: f.dataDir,
+      readChanges: async (task) => ({ taskId: task.id, checkpoints: [], files: 0, additions: 0, deletions: 0 }),
+    });
+    const target = () => ({ epic: f.epic, record: f.record, project: f.project, path: f.repo, remote: "origin" });
+    // A command that would fail if it ran: it must not run.
+    f.project.buildAndTestCommand = [process.execPath, "-e", "process.exit(9)"];
+    const head = await git(f.repo, ["rev-parse", "refs/heads/feat/mc-12"]);
+    f.epic.publishing = {
+      state: "published",
+      revision: head,
+      built: { command: ["npm", "test"], durationMs: 4200 },
+      at: "2026-12-03T10:00:00.000Z",
+    };
+    await checks.refresh(target());
+    let done = await settled(() => f.state.pullRequests?.[0]);
+    assert.equal(done.proposedMerge?.state, "passed");
+    assert.deepEqual(done.proposedMerge?.command, ["npm", "test"]);
+    assert.equal(done.proposedMerge?.durationMs, 4200);
+    assert.match(done.proposedMerge?.notes?.join(" ") ?? "", /before it was shared/);
+
+    // main moves: the merge is a different tree now, so it is built for real.
+    await git(f.repo, ["switch", "main"]);
+    await writeFile(join(f.repo, "other.ts"), "export const other = 1;\n");
+    await git(f.repo, ["add", "-A"]);
+    await git(f.repo, ["commit", "-m", "Other"]);
+    await git(f.repo, ["push", "origin", "main"]);
+    await git(f.repo, ["switch", "feat/mc-12"]);
+    await checks.refresh(target(), "merge");
+    done = await settled(() => f.state.pullRequests?.[0]);
+    assert.equal(done.proposedMerge?.state, "failed");
+    assert.equal(done.proposedMerge?.exitCode, 9);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
 const fakeGitHubCli = fileURLToPath(new URL("./fixtures/fake-gh.mjs", import.meta.url));
 
 test("Merge refuses a proposed merge of an older base, and records the merge commit", async () => {

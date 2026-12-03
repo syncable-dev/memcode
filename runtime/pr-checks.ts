@@ -19,8 +19,8 @@ import {
   type TaskFiles,
 } from "../src/pull-request";
 import { currentPullRequest, isOnBranch } from "../src/goal-work";
-import { now } from "./local";
-import { runCommand } from "./pr-command";
+import { git, now } from "./local";
+import { runBuild } from "./goal-build";
 import { fetchRevisions, tryMerge, withCheckout, type PrRevisions } from "./pr-git";
 import { reviewPullRequest, type PrEngine } from "./pr-review";
 
@@ -275,6 +275,22 @@ export class PrChecks {
     command: string[] | undefined,
     signal: AbortSignal,
   ): Promise<ProposedMergeResult> {
+    const shared = await builtBeforeSharing(target, headSha, targetSha);
+    if (shared)
+      return {
+        state: "passed",
+        conflicts: [],
+        exitCode: 0,
+        ...(shared.durationMs ? { durationMs: shared.durationMs } : {}),
+        headSha,
+        targetSha,
+        command: shared.command,
+        notes: [
+          `Built and tested before it was shared. ${target.record.base} has nothing newer, so the merge is the same code.`,
+        ],
+        startedAt,
+        finishedAt: now(),
+      };
     const timeoutMs = this.deps.buildTimeoutMs ?? buildTimeoutMinutes * 60_000;
     const { value, cleanup } = await withCheckout(
       target.path,
@@ -292,24 +308,7 @@ export class PrChecks {
             reason: "No build and test command is set for this project, so nothing was built.",
           };
         signal.throwIfAborted();
-        try {
-          const run = await runCommand(command, checkout, timeoutMs, signal);
-          return {
-            state: run.exitCode === 0 && !run.timedOut ? "passed" : "failed",
-            conflicts: [],
-            exitCode: run.exitCode,
-            timedOut: run.timedOut,
-            output: run.output,
-            durationMs: run.durationMs,
-          };
-        } catch (error) {
-          signal.throwIfAborted();
-          return {
-            state: "unavailable",
-            conflicts: [],
-            reason: `The build and test command couldn't start: ${(error as Error).message}`,
-          };
-        }
+        return { conflicts: [], ...(await runBuild(command, checkout, timeoutMs, signal)) };
       },
     );
     return {
@@ -418,4 +417,23 @@ export function fixBrief(
       )
       .join("\n")
   );
+}
+
+/**
+ * The build that ran before a goal's work was shared (ADR-0002) stands for its proposed
+ * merge when the base has nothing the goal's branch lacks: merging changes no file then.
+ */
+async function builtBeforeSharing(
+  target: PrTarget,
+  headSha: string,
+  targetSha: string,
+): Promise<{ command: string[]; durationMs?: number } | undefined> {
+  const publishing = target.epic.publishing;
+  if (publishing?.state !== "published" || publishing.revision !== headSha || !publishing.built)
+    return undefined;
+  const baseIsIn = await git(target.path, ["merge-base", "--is-ancestor", targetSha, headSha]).then(
+    () => true,
+    () => false,
+  );
+  return baseIsIn ? publishing.built : undefined;
 }

@@ -485,3 +485,32 @@ test("cards without a goal stay in the lane without a header", () => {
     ],
   );
 });
+
+test("a goal whose finished work doesn't build needs the person, in the lane and on the Roadmap", () => {
+  const broken = goal("e6", {
+    publishing: {
+      state: "broken",
+      reason: "Not shared yet: the build still fails. Open T1 to fix it.",
+      taskId: "t1",
+      asked: 2,
+      at: NOW,
+    },
+  });
+  const withoutPr = facts({ epics: [broken], pullRequests: [] });
+  assert.deepEqual(pick(only(withoutPr)), { group: "needs-you", status: "Build fails, not shared yet" });
+  assert.equal(only(withoutPr).tone, "danger");
+  assert.match(only(withoutPr).detail ?? "", /Open T1/);
+  assert.equal(goalPill(withoutPr, "e6").label, "Build fails, not shared yet");
+  // The pull request shows older work: what is new and broken is what needs someone.
+  assert.equal(only(facts({ epics: [broken] })).status, "Build fails, not shared yet");
+  const [group] = acceptanceGroups(withoutPr, withoutPr.tasks as WorkItem[]);
+  assert.equal(group.status, "Build fails, not shared yet");
+
+  // While its worker is fixing it, it is in progress like any running task.
+  const fixing = facts({
+    epics: [broken],
+    tasks: [task("t1", "e6", { stage: "working", run: { state: "running", branch: "feat/e6" } } as Partial<WorkItem>)],
+    pullRequests: [pr("e6")],
+  });
+  assert.deepEqual(pick(only(fixing)), { group: "in-progress", status: "1 task running" });
+});

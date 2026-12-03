@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { git } from "../runtime/local";
@@ -408,4 +408,202 @@ test("work in a project's folders takes turns", async () => {
   await assert.rejects(workspaces.exclusive("p1", async () => Promise.reject(new Error("no"))));
   await workspaces.exclusive("p1", async () => void order.push("after a failure"));
   assert.equal(order.at(-1), "after a failure");
+});
+
+/* Only work that builds is shared (ADR-0002, decision 8). */
+
+import { mkdtemp as makeTemp } from "node:fs/promises";
+import { buildRevision } from "../runtime/goal-build";
+import type { BuildVerdict } from "../runtime/goal-build";
+
+/** A publisher whose build answers as the test says, and that records what it was asked. */
+function gated(
+  f: ReturnType<typeof publishing>,
+  build: (revision: string) => Promise<BuildVerdict | undefined>,
+  extra: { exclusive?: boolean } = {},
+) {
+  const events: string[] = [];
+  const asked: [string, string][] = [];
+  const publisher = new GoalPublisher({
+    state: () => f.state,
+    changed: async () => {},
+    readChanges: async (item) =>
+      ({
+        checkpoints: [{ files: (item as WorkItem & { files: string[] }).files.map((path) => ({ path })) }],
+      }) as never,
+    updates: f.updates,
+    pullRequestFor: async (epicId) => void f.opened.push(epicId),
+    askWorker: (item, text) => void asked.push([item.identifier, text]),
+    build: async ({ revision }) => {
+      events.push("build");
+      return build(revision);
+    },
+    ...(extra.exclusive
+      ? {
+          exclusive: async <T,>(_projectId: string, work: () => Promise<T>) => {
+            events.push("turn in");
+            try {
+              return await work();
+            } finally {
+              events.push("turn out");
+            }
+          },
+        }
+      : {}),
+  });
+  return { publisher, events, asked };
+}
+
+const green = (revision: string): BuildVerdict => ({
+  state: "passed",
+  revision,
+  command: ["npm", "test"],
+  exitCode: 0,
+  durationMs: 1200,
+});
+const red = (revision: string): BuildVerdict => ({
+  state: "failed",
+  revision,
+  command: ["npm", "test"],
+  exitCode: 1,
+  output: "error[E0425]: cannot find function `poll_peers` in this scope",
+  durationMs: 900,
+});
+
+test("work that builds is pushed, and says it was built first", async (t) => {
+  const { mac, origin } = await twoComputers(t);
+  const f = publishing(mac);
+  const done = f.task("fx-61", ["poll.rs"]);
+  f.state.tasks.push(done);
+  await writeFile(join(mac, "poll.rs"), "fn poll() { timeout(); }\n");
+  const g = gated(f, async (revision) => green(revision), { exclusive: true });
+
+  await g.publisher.workerEnded(done);
+
+  const head = await git(mac, ["rev-parse", "HEAD"]);
+  assert.equal(await git(origin, ["rev-parse", `refs/heads/${BRANCH}`]), head);
+  assert.deepEqual(
+    { state: f.epic.publishing?.state, revision: f.epic.publishing?.revision, built: f.epic.publishing?.built },
+    { state: "published", revision: head, built: { command: ["npm", "test"], durationMs: 1200 } },
+  );
+  // The build runs with nobody kept out of the project's folders.
+  assert.deepEqual(g.events, ["turn in", "turn out", "build", "turn in", "turn out"]);
+  assert.deepEqual(f.opened, ["e6"]);
+});
+
+test("work that doesn't build is not pushed: the worker that just finished gets the output", async (t) => {
+  const { mac, origin } = await twoComputers(t);
+  const f = publishing(mac);
+  const done = f.task("fx-61", ["poll.rs"]);
+  f.state.tasks.push(done);
+  await writeFile(join(mac, "poll.rs"), "fn poll() { poll_peers(); }\n");
+  const g = gated(f, async (revision) => red(revision));
+
+  await g.publisher.workerEnded(done);
+
+  await assert.rejects(git(origin, ["rev-parse", `refs/heads/${BRANCH}`]));
+  assert.equal(f.epic.publishing?.state, "broken");
+  assert.equal(f.epic.publishing?.taskId, "fx-61");
+  assert.match(f.epic.publishing?.output ?? "", /poll_peers/);
+  assert.equal(g.asked.length, 1);
+  assert.equal(g.asked[0][0], "FX-61");
+  assert.match(g.asked[0][1], /npm test[\s\S]*poll_peers/);
+  assert.deepEqual(f.opened, []);
+  // The task's own commit stays on this computer for its worker to go on from.
+  assert.deepEqual(await subjects(mac), ["FX-61: Task fx-61"]);
+});
+
+test("a worker that fixes the build gets the work shared; one that can't after two tries leaves it to the person", async (t) => {
+  const { mac, origin } = await twoComputers(t);
+  const f = publishing(mac);
+  const done = f.task("fx-61", ["poll.rs"]);
+  f.state.tasks.push(done);
+  await writeFile(join(mac, "poll.rs"), "fn poll() { poll_peers(); }\n");
+  let fixed = false;
+  const g = gated(f, async (revision) => (fixed ? green(revision) : red(revision)));
+
+  await g.publisher.workerEnded(done);
+  await g.publisher.workerEnded(done);
+  await g.publisher.workerEnded(done);
+  assert.equal(g.asked.length, 2, "asked twice, then it waits for a person");
+  assert.equal(f.epic.publishing?.state, "broken");
+  assert.match(f.epic.publishing?.reason ?? "", /FX-61/);
+
+  fixed = true;
+  await writeFile(join(mac, "poll.rs"), "fn poll() { timeout(); }\n");
+  await g.publisher.workerEnded(done);
+  assert.equal(f.epic.publishing?.state, "published");
+  assert.equal(await git(origin, ["rev-parse", `refs/heads/${BRANCH}`]), await git(mac, ["rev-parse", "HEAD"]));
+});
+
+test("a project with no build and test command is shared unchecked, and says so", async (t) => {
+  const { mac, origin } = await twoComputers(t);
+  const f = publishing(mac);
+  const done = f.task("fx-61", ["poll.rs"]);
+  f.state.tasks.push(done);
+  await writeFile(join(mac, "poll.rs"), "fn poll() { timeout(); }\n");
+  const g = gated(f, async () => undefined);
+
+  await g.publisher.workerEnded(done);
+
+  assert.equal(await git(origin, ["rev-parse", `refs/heads/${BRANCH}`]), await git(mac, ["rev-parse", "HEAD"]));
+  assert.equal(f.epic.publishing?.state, "published");
+  assert.equal(f.epic.publishing?.built, undefined);
+});
+
+test("teammates' work that arrives during the build is brought in and built again before the push", async (t) => {
+  const { mac, pc, origin } = await twoComputers(t);
+  const f = publishing(pc);
+  const done = f.task("fx-62", ["tray.rs"], { finishedAt: "2026-12-03T11:00:00Z" });
+  f.state.tasks.push(done);
+  await writeFile(join(pc, "tray.rs"), "fn tray() { slots(); }\n");
+  const built: string[] = [];
+  const g = gated(f, async (revision) => {
+    built.push(revision);
+    if (built.length === 1) {
+      // While the first build runs, the other computer publishes.
+      await writeFile(join(mac, "poll.rs"), "fn poll() { timeout(); }\n");
+      await commitTaskFiles(mac, [
+        { identifier: "FX-61", title: "Poll peers", finishedAt: "2026-12-03T10:00:00Z", files: ["poll.rs"] },
+      ]);
+      await shareBranch(mac, { remote: "origin", branch: BRANCH });
+    }
+    return green(revision);
+  });
+
+  await g.publisher.workerEnded(done);
+
+  assert.equal(built.length, 2);
+  const head = await git(pc, ["rev-parse", "HEAD"]);
+  assert.equal(built[1], head, "what is pushed is what was built");
+  assert.equal(await git(origin, ["rev-parse", `refs/heads/${BRANCH}`]), head);
+  assert.equal(f.epic.publishing?.state, "published");
+});
+
+test("a revision is built on a clean copy, and a failing command comes back with its output", async (t) => {
+  const { mac } = await twoComputers(t);
+  const data = await makeTemp(join(tmpdir(), "memcode-goal-build-"));
+  t.after(() => rm(data, { recursive: true, force: true }));
+  await writeFile(join(mac, "poll.rs"), "fn poll() { timeout(); }\n");
+  await commitTaskFiles(mac, [
+    { identifier: "FX-61", title: "Poll peers", finishedAt: "2026-12-03T10:00:00Z", files: ["poll.rs"] },
+  ]);
+  const revision = await git(mac, ["rev-parse", "HEAD"]);
+  // Not in the commit: a clean copy doesn't have it.
+  await writeFile(join(mac, "local-only.txt"), "scratch\n");
+  const check = (script: string) =>
+    buildRevision({ path: mac, dataDir: data, revision, command: [process.execPath, "-e", script] });
+
+  const passed = await check(
+    "const fs=require('fs');process.exit(fs.readFileSync('poll.rs','utf8').includes('timeout')&&!fs.existsSync('local-only.txt')?0:1)",
+  );
+  assert.equal(passed?.state, "passed");
+  assert.equal(passed?.revision, revision);
+
+  const failed = await check("console.error('2 tests failed');process.exit(3)");
+  assert.deepEqual([failed?.state, failed?.exitCode], ["failed", 3]);
+  assert.match(failed?.output ?? "", /2 tests failed/);
+
+  assert.equal(await buildRevision({ path: mac, dataDir: data, revision }), undefined);
+  assert.equal((await git(mac, ["worktree", "list"])).split("\n").length, 1, "the clean copy is removed");
 });

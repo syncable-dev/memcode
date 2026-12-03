@@ -108,6 +108,27 @@
   max-width: 56ch;
   line-height: 1.5;
 }
+.acceptance-publish.broken p {
+  color: #a7392c;
+}
+.acceptance-publish details {
+  flex-basis: 100%;
+}
+.acceptance-publish summary {
+  cursor: pointer;
+}
+.acceptance-publish pre {
+  max-height: 220px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfdf9;
+  color: var(--ink);
+  font: 11px var(--mono);
+  white-space: pre-wrap;
+}
 .acceptance-publish.ask {
   padding: 12px 14px;
   border: 1px solid var(--line);

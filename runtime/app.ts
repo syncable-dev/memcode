@@ -132,6 +132,7 @@ import { retireShippedGoal, retryShippedGoalCleanup } from "./shipped-goal";
 import { GoalStandings, registerGoalStandings } from "./goal-standing";
 import { createReadonlyReviewAgent } from "./review-agent";
 import { GoalPublisher } from "./goal-publish";
+import { buildRevision } from "./goal-build";
 import { SpeechManager, registerSpeech } from "./speech";
 import { speechSettingsSchema } from "../src/speech";
 import {
@@ -1781,16 +1782,18 @@ export async function createRuntime(
       reviewOptions: { dshAdmission: () => dshGate.admit("plan") },
     }),
   );
+  /** Gives a task's worker its next instruction, and starts it on it. */
+  const askWorker = (item: WorkItem, text: string) => {
+    const id = randomUUID();
+    item.messages.push({ id, role: "user", text, at: now() });
+    workers.enqueue(item, id);
+    workers.dispatchQueued();
+  };
   const goalUpdates = new GoalUpdates({
     state,
     changed,
     readChanges: readGoalChanges,
-    askWorker: (item, text) => {
-      const id = randomUUID();
-      item.messages.push({ id, role: "user", text, at: now() });
-      workers.enqueue(item, id);
-      workers.dispatchQueued();
-    },
+    askWorker,
     refreshGraph: async (epicId) => {
       const task = state().tasks.find(
         (item) => item.epicId === epicId && item.run.analysisProjectId,
@@ -1836,6 +1839,15 @@ export async function createRuntime(
     updates: goalUpdates,
     pullRequestFor: (epicId) => pullRequests.ensureDraft(epicId),
     exclusive: (projectId, work) => workers.inFolderTurn(projectId, work),
+    // Only work that builds is shared: on a clean copy, so the goal's folder stays free.
+    build: ({ project: published, folder, revision }) =>
+      buildRevision({
+        path: folder,
+        dataDir: store.dir,
+        revision,
+        command: published.buildAndTestCommand,
+      }),
+    askWorker,
   });
   workers.turnEnded = async (task) => {
     await goalUpdates.workerEnded(task);

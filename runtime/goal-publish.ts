@@ -1,10 +1,11 @@
-import type { AppState, Epic, WorkItem } from "../src/shared";
+import type { AppState, Epic, Project, WorkItem } from "../src/shared";
 import { isActive } from "../src/domain";
 import { isOnBranch } from "../src/goal-work";
 import { primaryRemote } from "./branch-strategy";
 import { childEnv } from "./commands";
 import { exec, git, now } from "./local";
 import { mergeOrUndo, type GoalUpdates, type ReadChanges } from "./goal-updates";
+import type { BuildVerdict } from "./goal-build";
 
 /**
  * Publishing a goal's work on a shared project (ADR-0002): each finished task's files in
@@ -73,7 +74,59 @@ export type ShareResult =
   /** Not published this time; the reason is for the person. */
   | { state: "held"; reason: string };
 
+/** A goal's branch with teammates' work in: a commit that can be built, then pushed. */
+export type Prepared =
+  | { state: "ready"; revision: string; broughtIn: boolean }
+  | Exclude<ShareResult, { state: "published" }>;
+
+/** Fetches the goal's branch and merges in what teammates pushed. Nothing is pushed. */
+export async function bringInForPush(
+  cwd: string,
+  target: { remote: string; branch: string },
+): Promise<Prepared> {
+  const { remote, branch } = target;
+  let theirs: string | undefined;
+  try {
+    theirs = await fetchBranch(cwd, remote, branch);
+  } catch (error) {
+    return { state: "held", reason: `Couldn't reach ${remote}: ${firstLine(error)}` };
+  }
+  let broughtIn = false;
+  if (theirs && !(await isAncestor(cwd, theirs, "HEAD"))) {
+    let conflicts: string[];
+    try {
+      conflicts = await mergeOrUndo(cwd, theirs, `${remote}/${branch}`, undefined, true);
+    } catch (error) {
+      return {
+        state: "held",
+        reason: `Work here that isn't committed yet is in the way of your team's changes: ${firstLine(error)}`,
+      };
+    }
+    if (conflicts.length) return { state: "conflicts", files: conflicts, target: theirs };
+    broughtIn = true;
+  }
+  const revision = await git(cwd, ["rev-parse", "HEAD"]);
+  return { state: revision === theirs ? "current" : "ready", revision, broughtIn };
+}
+
+/** Pushes one commit as the goal's branch. "moved": the remote refused because teammates pushed meanwhile. */
+export async function pushRevision(
+  cwd: string,
+  target: { remote: string; branch: string },
+  revision: string,
+): Promise<"pushed" | "moved"> {
+  try {
+    await remoteGit(cwd, ["push", "-q", target.remote, `${revision}:refs/heads/${target.branch}`]);
+    return "pushed";
+  } catch (error) {
+    if (/rejected|non-fast-forward|fetch first/i.test((error as Error).message)) return "moved";
+    throw error;
+  }
+}
+
 const pushAttempts = 3;
+const keptMoving =
+  "The branch kept moving while it was pushed. It is published when the next task finishes.";
 
 /**
  * Brings in what teammates pushed to the goal's branch, then pushes it. A push that is
@@ -83,40 +136,20 @@ export async function shareBranch(
   cwd: string,
   target: { remote: string; branch: string },
 ): Promise<ShareResult> {
-  const { remote, branch } = target;
   let broughtIn = false;
   for (let attempt = 0; attempt < pushAttempts; attempt++) {
-    let theirs: string | undefined;
+    const prepared = await bringInForPush(cwd, target);
+    if (prepared.state === "conflicts" || prepared.state === "held") return prepared;
+    broughtIn ||= prepared.broughtIn;
+    if (prepared.state === "current") return { ...prepared, broughtIn };
     try {
-      theirs = await fetchBranch(cwd, remote, branch);
+      if ((await pushRevision(cwd, target, prepared.revision)) === "pushed")
+        return { state: "published", revision: prepared.revision, broughtIn };
     } catch (error) {
-      return { state: "held", reason: `Couldn't reach ${remote}: ${firstLine(error)}` };
-    }
-    if (theirs && !(await isAncestor(cwd, theirs, "HEAD"))) {
-      let conflicts: string[];
-      try {
-        conflicts = await mergeOrUndo(cwd, theirs, `${remote}/${branch}`, undefined, true);
-      } catch (error) {
-        return {
-          state: "held",
-          reason: `Work here that isn't committed yet is in the way of your team's changes: ${firstLine(error)}`,
-        };
-      }
-      if (conflicts.length) return { state: "conflicts", files: conflicts, target: theirs };
-      broughtIn = true;
-    }
-    const revision = await git(cwd, ["rev-parse", "HEAD"]);
-    if (revision === theirs) return { state: "current", revision, broughtIn };
-    try {
-      if (await push(cwd, remote, branch)) return { state: "published", revision, broughtIn };
-    } catch (error) {
-      return { state: "held", reason: `Couldn't push to ${remote}: ${firstLine(error)}` };
+      return { state: "held", reason: `Couldn't push to ${target.remote}: ${firstLine(error)}` };
     }
   }
-  return {
-    state: "held",
-    reason: "The branch kept moving while it was pushed. It is published when the next task finishes.",
-  };
+  return { state: "held", reason: keptMoving };
 }
 
 const networkTimeoutMs = 30_000;
@@ -187,17 +220,6 @@ const isAncestor = (cwd: string, commit: string, of: string) =>
     () => false,
   );
 
-/** False when the remote refused because the branch moved; anything else is an error. */
-async function push(cwd: string, remote: string, branch: string): Promise<boolean> {
-  try {
-    await remoteGit(cwd, ["push", "-q", "-u", remote, `HEAD:refs/heads/${branch}`]);
-    return true;
-  } catch (error) {
-    if (/rejected|non-fast-forward|fetch first/i.test((error as Error).message)) return false;
-    throw error;
-  }
-}
-
 export interface GoalPublishDependencies {
   state: () => AppState;
   changed: () => Promise<void>;
@@ -208,7 +230,29 @@ export interface GoalPublishDependencies {
   pullRequestFor?: (epicId: string) => Promise<void>;
   /** Runs work when nothing else is entering or changing the project's folders. */
   exclusive?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>;
+  /**
+   * Builds and tests one commit of the goal on a clean copy. Nothing when the project
+   * has no build and test command: its work is then shared unchecked.
+   */
+  build?: (input: { project: Project; folder: string; revision: string }) => Promise<BuildVerdict | undefined>;
+  /** Sends a task's worker this as its next instruction. */
+  askWorker?: (task: WorkItem, text: string) => void;
 }
+
+/** A goal's branch, ready on this computer to be built and pushed. */
+interface Candidate {
+  epic: Epic;
+  project: Project;
+  folder: string;
+  target: { remote: string; branch: string };
+  revision: string;
+  broughtIn: boolean;
+  /** The remote has it already: there is nothing to build or push. */
+  current: boolean;
+}
+
+/** How often in a row a task's worker is asked to fix a build before it waits for a person. */
+const fixAsks = 2;
 
 /**
  * On a project that publishes at finish, a worker's finished turn sends its goal's work
@@ -220,12 +264,36 @@ export class GoalPublisher {
   constructor(private deps: GoalPublishDependencies) {}
 
   async workerEnded(task: WorkItem): Promise<void> {
-    const publish = () => this.publish(task);
-    return this.deps.exclusive ? this.deps.exclusive(task.projectId, publish) : publish();
+    for (let round = 0; round < pushAttempts; round++) {
+      const candidate = await this.inTurn(task, () => this.prepare(task));
+      if (!candidate) return;
+      // Built with nobody kept out of the project's folders: workers go on meanwhile.
+      const verdict = candidate.current ? undefined : await this.build(candidate);
+      if (verdict?.state === "failed") return this.broken(candidate, task, verdict);
+      const pushed = await this.inTurn(task, () => this.push(candidate, verdict));
+      if (pushed === "moved") continue;
+      // The work is on the remote either way: a pull request that can't be opened says so beside it.
+      if (pushed === "pushed")
+        await this.deps.pullRequestFor?.(candidate.epic.id).catch((error) =>
+          this.note(candidate.epic, {
+            ...candidate.epic.publishing!,
+            reason: `The pull request couldn't be opened: ${firstLine(error)}`,
+          }),
+        );
+      return;
+    }
   }
 
-  /** Whether anyone is editing is read here, with the folder's turn held: a worker let in before it keeps its files. */
-  private async publish(task: WorkItem): Promise<void> {
+  private inTurn<T>(task: WorkItem, work: () => Promise<T>): Promise<T> {
+    return this.deps.exclusive ? this.deps.exclusive(task.projectId, work) : work();
+  }
+
+  /**
+   * Commits the finished tasks and brings teammates' work in. Whether anyone is editing
+   * is read here, with the folder's turn held: a worker let in before it keeps its files.
+   * Answers nothing when there is nothing to push now, and notes why.
+   */
+  private async prepare(task: WorkItem): Promise<Candidate | undefined> {
     const state = this.deps.state();
     const epic = state.epics.find((item) => item.id === task.epicId);
     const project = state.projects.find((item) => item.id === task.projectId);
@@ -235,39 +303,94 @@ export class GoalPublisher {
     if (task.run.state !== "finished" || epic.resolving) return;
     const onBranch = state.tasks.filter((item) => isOnBranch(item, epic));
     const running = onBranch.filter(isActive);
-    if (running.length)
-      return this.note(epic, {
+    if (running.length) {
+      await this.note(epic, {
         state: "held",
         reason: `Publishes when ${running.map((item) => item.identifier).join(" and ")} ${running.length === 1 ? "finishes" : "finish"}.`,
       });
+      return;
+    }
     // No remote, or a folder that is gone since: there is nowhere to publish from or to.
     const remote = await primaryRemote(folder).catch(() => undefined);
     if (!remote) return;
-    let revision: string;
+    const target = { remote, branch: epic.branch };
     try {
       await commitTaskFiles(folder, await this.finished(onBranch));
-      const shared = await shareBranch(folder, { remote, branch: epic.branch });
-      if (shared.state === "conflicts") {
-        await this.deps.updates.resolveTeamWork(epic, task, { ...shared, folder });
-        return this.note(epic, {
+      const prepared = await bringInForPush(folder, target);
+      if (prepared.state === "conflicts") {
+        await this.deps.updates.resolveTeamWork(epic, task, { ...prepared, folder });
+        await this.note(epic, {
           state: "held",
           reason: `${task.identifier} is bringing in your team's changes.`,
         });
+        return;
       }
-      if (shared.state === "held") return this.note(epic, shared);
-      revision = shared.revision;
+      if (prepared.state === "held") {
+        await this.note(epic, prepared);
+        return;
+      }
+      return { epic, project, folder, target, ...prepared, current: prepared.state === "current" };
     } catch (error) {
-      return this.note(epic, { state: "held", reason: firstLine(error) });
+      await this.note(epic, { state: "held", reason: firstLine(error) });
     }
-    await this.note(epic, { state: "published", revision });
-    // The work is on the remote either way: a pull request that can't be opened says so beside it.
-    await this.deps.pullRequestFor?.(epic.id).catch((error) =>
-      this.note(epic, {
-        state: "published",
-        revision,
-        reason: `The pull request couldn't be opened: ${firstLine(error)}`,
-      }),
+  }
+
+  /** A build that can't run is not a reason to keep finished work from the team. */
+  private build(candidate: Candidate): Promise<BuildVerdict | undefined> {
+    const { project, folder, revision } = candidate;
+    return (
+      this.deps.build?.({ project, folder, revision }).catch(() => undefined) ??
+      Promise.resolve(undefined)
     );
+  }
+
+  /** Pushes what was built. "moved": teammates pushed meanwhile, so it is brought in and built again. */
+  private async push(
+    candidate: Candidate,
+    verdict?: BuildVerdict,
+  ): Promise<"pushed" | "moved" | "held"> {
+    const { epic, folder, target, revision } = candidate;
+    try {
+      if (!candidate.current && (await pushRevision(folder, target, revision)) === "moved")
+        return "moved";
+    } catch (error) {
+      await this.note(epic, {
+        state: "held",
+        reason: `Couldn't push to ${target.remote}: ${firstLine(error)}`,
+      });
+      return "held";
+    }
+    const built =
+      verdict?.state === "passed"
+        ? { command: verdict.command, ...(verdict.durationMs ? { durationMs: verdict.durationMs } : {}) }
+        : // Nothing new was pushed: what was built before still stands.
+          candidate.current && epic.publishing?.revision === revision
+          ? epic.publishing.built
+          : undefined;
+    await this.note(epic, { state: "published", revision, ...(built ? { built } : {}) });
+    return "pushed";
+  }
+
+  /**
+   * The goal's work doesn't build, so it stays on this computer. The worker that just
+   * finished is asked to fix it, a couple of times; after that it waits for a person.
+   */
+  private async broken(candidate: Candidate, task: WorkItem, verdict: BuildVerdict): Promise<void> {
+    const { epic } = candidate;
+    const before = epic.publishing;
+    const asked = before?.state === "broken" && before.taskId === task.id ? (before.asked ?? 0) : 0;
+    const ask = asked < fixAsks ? this.deps.askWorker : undefined;
+    await this.note(epic, {
+      state: "broken",
+      revision: candidate.revision,
+      reason: ask
+        ? `Not shared yet: the build fails. ${task.identifier}'s worker is fixing it.`
+        : `Not shared yet: the build still fails. Open ${task.identifier} to fix it.`,
+      ...(verdict.output ? { output: verdict.output } : {}),
+      taskId: task.id,
+      asked: asked + (ask ? 1 : 0),
+    });
+    ask?.(task, buildBrief(verdict, candidate.broughtIn));
   }
 
   /** The finished tasks on the branch, each with the files its worker changed. */
@@ -293,4 +416,25 @@ export class GoalPublisher {
     epic.publishing = { ...standing, at: now() };
     await this.deps.changed();
   }
+}
+
+const outputForWorker = 4000;
+
+/** What the worker that fixes a failing build is told. */
+function buildBrief(verdict: BuildVerdict, broughtIn: boolean): string {
+  const command = verdict.command.join(" ");
+  const how = verdict.timedOut
+    ? "did not finish in time"
+    : `ended with exit code ${verdict.exitCode ?? "unknown"}`;
+  return [
+    `This goal's finished work has not been shared with your team yet, because the project's build and test command (${command}) ${how}.`,
+    broughtIn
+      ? "Your team's latest changes were brought into this folder first, so the failure may come from how their changes and yours fit together."
+      : "",
+    "Fix it so that the command passes. Do not undo what teammates changed unless that is the fix.",
+    verdict.output ? `The end of its output:\n\n${verdict.output.slice(-outputForWorker)}` : "",
+    "Do not run git commit, merge or push: MemCode commits and shares the work when you end.",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }

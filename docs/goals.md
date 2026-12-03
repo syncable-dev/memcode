@@ -129,12 +129,25 @@ this happens when a task's worker finishes (`runtime/goal-publish.ts`):
 2. What teammates pushed to the goal's branch meanwhile is fetched and merged in. A
    running worker's files never change under it, which is why this waits for a quiet
    moment: the drawer then reads "Publishes when FX-63 finishes."
-3. The branch is pushed. A push the remote refuses because the branch moved is followed
-   by another fetch, up to three times. Nothing is forced and nothing published is
-   rewritten.
-4. The goal's pull request is opened as a **draft**, or the one another computer opened
-   for the branch is adopted. Each push to it is reviewed and its merge built.
-   **Accept and merge** marks the draft ready, then merges it.
+3. **Only work that builds is shared.** The project's build and test command runs on
+   the result, on a clean temporary copy of that exact commit (`runtime/goal-build.ts`),
+   so workers go on in the goal's folder meanwhile. With no command set, the work is
+   shared unchecked and the drawer says "Not built first".
+4. The commit that was built is pushed. A push the remote refuses because teammates
+   pushed meanwhile is followed by bringing their work in and building again, up to
+   three times. Nothing is forced and nothing published is rewritten.
+5. The goal's pull request is opened as a **draft**, or the one another computer opened
+   for the branch is adopted. Each push to it is reviewed. Its proposed merge is not
+   built a second time while the integration branch has nothing newer: the build from
+   step 3 stands. **Accept and merge** marks the draft ready, then merges it.
+
+**When the build fails**, nothing is pushed. The worker that just finished gets the
+command, how it ended and the end of its output, and is told whether teammates' changes
+were brought in first. Its card goes back to **In progress**; when it finishes, the
+work is built again. After two tries in a row for the same task the goal reads **Build
+fails, not shared yet** in the acceptance lane and on the Roadmap, and waits for a
+person. The drawer shows what the build said. Teammates never receive the broken
+commit: they keep working on the last one that built.
 
 When teammates changed the same lines, the merge stays in the goal's folder and the
 worker that just finished reconciles it, as **Have a worker resolve it** does for the
