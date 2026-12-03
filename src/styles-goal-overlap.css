@@ -1,0 +1,144 @@
+/* Open goals that change the same files, on their goal cards (GoalOverlap.tsx). */
+.goal-overlaps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: -3px 19px 10px;
+  font-size: 11px;
+}
+.goal-overlap {
+  padding: 7px 9px;
+  border: 1px solid #e0e9db;
+  border-radius: 8px;
+  background: var(--paper);
+  color: #4d5f52;
+  overflow-wrap: anywhere;
+}
+.goal-overlap.merged {
+  border-color: transparent;
+  background: #fdf6e6;
+  color: #7a5510;
+}
+.goal-overlap p {
+  margin: 5px 0 0;
+}
+.goal-overlap.merged > p:first-child {
+  margin-top: 0;
+}
+.goal-overlap-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.goal-overlap-summary > svg {
+  flex: none;
+  color: var(--mint-ink);
+}
+.goal-overlap-summary > svg:last-child {
+  color: #9cb19f;
+  transition: transform 150ms;
+}
+.goal-overlap-summary[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+.goal-overlap-summary > span {
+  flex: 1;
+  min-width: 0;
+}
+.goal-overlap-files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  list-style: none;
+  margin: 7px 0 0;
+  padding: 0;
+}
+.goal-overlap-files li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.goal-overlap-files code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink);
+}
+.goal-overlap-files span {
+  flex: none;
+  font-size: 10px;
+  color: var(--muted);
+}
+.goal-overlap-files span.identical {
+  color: var(--mint-ink);
+}
+.goal-overlap-files span.differ {
+  color: #7a5510;
+}
+.goal-overlap-files li.more {
+  color: var(--muted);
+}
+.goal-overlap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 8px;
+}
+.goal-overlap-actions button,
+.goal-overlap-choice button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mint-ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.goal-overlap.merged .goal-overlap-actions button {
+  color: inherit;
+}
+.goal-overlap-actions.quiet button {
+  color: #687d6e;
+  font-weight: 500;
+}
+.goal-overlap button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.goal-overlap-trial.conflicts {
+  color: #7a5510;
+}
+.goal-overlap-trial > span,
+.goal-overlap-hint {
+  color: var(--muted);
+}
+.goal-overlap.merged .goal-overlap-hint {
+  color: inherit;
+  opacity: 0.85;
+}
+.goal-overlap-wait {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: #fdf6e6;
+  color: #7a5510;
+}
