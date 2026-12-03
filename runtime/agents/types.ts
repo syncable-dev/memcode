@@ -27,6 +27,8 @@ export type AgentEvent =
   /** The slash commands the harness reported it offers. */
   | { type: "commands"; names: string[] }
   | { type: "error"; message: string; fatal?: boolean }
+  /** The provider lost its connection and is trying again; the next real event ends it. */
+  | { type: "retry"; attempt: number; max?: number; delayMs?: number; message?: string }
   | { type: "raw"; event: unknown };
 export interface AgentSessionOptions {
   command: Command;

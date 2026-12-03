@@ -225,6 +225,8 @@ export interface Message {
   followupState?: "queued" | "paused" | "included" | "cancelled";
   queuedAt?: string;
   queueOrder?: number;
+  /** Why a paused follow-up stopped: the task, the step, the path and the raw diagnostic. */
+  queueFailure?: import("./queue-failure").QueueFailure;
 }
 export interface ChecklistItem {
   id: string;
@@ -339,6 +341,8 @@ export interface WorkItem extends TaskPlanningFields {
     measurements?: import("./measurements").WorkerMeasurements;
     checks?: import("./measurements").WorkerCheckResult;
     finishedSourceBinding?: string | null;
+    /** The provider lost its connection and the worker is trying again. Gone once it is back. */
+    reconnect?: { attempt: number; max?: number; at: string; nextAt?: string };
     /** The disagreement this worker stopped to wait on. It carries on when the person decides. */
     waitingOnDecision?: string;
     /** Code another worker is reshaping, which this one stopped to wait for. */
@@ -858,6 +862,7 @@ export interface MemCodeAPI extends CodeReviewAPI {
     commentEdits?: Array<{ id: string; text: string }>,
   ): Promise<void>;
   cancelQueuedFollowup(taskId: string, messageId: string): Promise<void>;
+  retryQueuedFollowup(taskId: string, messageId: string): Promise<void>;
   storyCommentIdentity(): Promise<import("./story-comments").StoryAuthor>;
   addStoryComment(
     taskId: string,

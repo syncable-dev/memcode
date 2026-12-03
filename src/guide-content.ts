@@ -617,6 +617,9 @@ export const guideArticles: GuideArticle[] = [
     details: [
       "Once a follow-up is picked up, it can’t be edited. Send a new one to change direction.",
       "Stop cancels pending delivery. A failure or an unresolved conflict pauses the queue until you take a look.",
+      "A paused follow-up says which task and step failed, and the file involved. Your wording and the worker’s edits are kept. Choose Retry this step once the cause is fixed, and open Details for the raw error.",
+      "On the worker panel, a status line shows the worker’s last event, how long ago it happened and what comes next: a retry countdown while it reconnects, Open result when it has finished.",
+      "Next to Start worker, the task’s editable paths are listed. Edit scope changes them. On a stopped worker, Edit scope and resume keeps its edits and continues the same provider session where the provider allows it.",
       "When you edit a follow-up’s wording, the source references you selected stay attached.",
     ],
     related: ["prompts", "annotations", "review"],

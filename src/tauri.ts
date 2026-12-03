@@ -305,6 +305,8 @@ export async function installNativeBridge(): Promise<void> {
       call("review:queue-update", { taskId, messageId, text, commentEdits }),
     cancelQueuedFollowup: (taskId, messageId) =>
       call("review:queue-cancel", { taskId, messageId }),
+    retryQueuedFollowup: (taskId, messageId) =>
+      call("review:queue-retry", { taskId, messageId }),
     storyCommentIdentity: () => call("story-comment:identity"),
     addStoryComment: (taskId, text, parentId) =>
       call("story-comment:add", { taskId, text, parentId }),

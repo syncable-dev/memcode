@@ -3,7 +3,7 @@ import { attachmentsSchema, type AttachmentStore } from "./attachments";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AppState, WorkItem } from "../src/shared";
-import { editableFollowup } from "./followup-queue";
+import { editableFollowup, retryPausedFollowup } from "./followup-queue";
 import {
   formatReviewMessage,
   reviewReferenceSchema,
@@ -301,6 +301,17 @@ export function registerReview(
       item.updatedAt = new Date().toISOString();
       await changed();
       publish();
+    },
+  );
+  register(
+    "review:queue-retry",
+    z.object({ taskId: id, messageId: id }).strict(),
+    async (input) => {
+      const item = task(input.taskId);
+      retryPausedFollowup(item, input.messageId);
+      await changed();
+      publish();
+      queue?.dispatchQueued();
     },
   );
 }
