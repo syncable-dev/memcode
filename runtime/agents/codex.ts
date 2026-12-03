@@ -92,6 +92,7 @@ function runCodexSession(options: AgentSessionOptions, inspect?: (result: CodexC
   let selected = options.model;
   let selectedEffort: string | undefined = options.effort;
   let attemptedModel = "";
+  let reconnects = 0;
   const modelFailure = (error: unknown) => {
     if (attemptedModel) recordCodexModelFailure(catalog, attemptedModel, error);
   };
@@ -616,6 +617,17 @@ function runCodexSession(options: AgentSessionOptions, inspect?: (result: CodexC
       if (params.willRetry === false) modelFailure(params.error);
       const message =
         params.error?.message || params.message || "Codex reported an error.";
+      if (params.willRetry === true) {
+        // "Reconnecting... 2/5": the provider lost its connection and is trying again.
+        const count = /(\d+)\s*\/\s*(\d+)/.exec(message);
+        reconnects = count ? Number(count[1]) : reconnects + 1;
+        emit({
+          type: "retry",
+          attempt: reconnects,
+          ...(count ? { max: Number(count[2]) } : {}),
+          message,
+        });
+      }
       emit({ type: "error", message, fatal: params.willRetry === false });
     } else if (
       method === "turn/completed" &&
@@ -657,7 +669,14 @@ function runCodexSession(options: AgentSessionOptions, inspect?: (result: CodexC
         if (packet.error && (item.method === "thread/start" || item.method === "turn/start")) modelFailure(packet.error);
         packet.error
           ? item.reject(
-              new Error(packet.error.message || "Codex request failed."),
+              // The code stays on the error so a failure can name it in Details.
+              Object.assign(
+                new Error(packet.error.message || "Codex request failed."),
+                typeof packet.error.code === "number" ||
+                  typeof packet.error.code === "string"
+                  ? { rpcCode: packet.error.code }
+                  : {},
+              ),
             )
           : item.resolve(packet.result || {});
       }
