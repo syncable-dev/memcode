@@ -256,10 +256,64 @@ worker's own report with local paths made repo-relative, decisions a person made
 and a test plan. **Add a MemCode line** adds one line to it and an
 `Orchestrated-by:` trailer to the commit.
 
-With the GitHub CLI, the sheet also shows the pull request's reviews and checks.
-**Merge pull request** is available when GitHub would merge it, using the
-repository's merge method; otherwise the sheet says why. Merging moves the branch's
-reviewed tasks to Done, and closes the goal when nothing of it is left.
+With the GitHub CLI, the sheet also shows the pull request's reviews and checks, and
+**Merge PR into dev** (named after the target) merges it with the repository's merge
+method. Merging moves the branch's reviewed tasks to Done, closes the goal when nothing
+of it is left, and records the pull request's number and merge commit on it.
+
+### Checks before merge
+
+Once the pull request is open, the sheet shows three results under **Before you merge**
+(`runtime/pr-checks.ts`, `src/components/PrChecks.tsx`). Each has its own state:
+running, passed, found N, failed, or **Could not run** with the reason and **Retry**.
+The review and the proposed merge run when the pull request opens, after a push from
+the sheet, and when the sheet opens on a head commit they haven't seen. Each records
+the head and base commits it read.
+
+- **Memtrace PR review** reviews the whole pull request, every commit since it left the
+  target, on a clean temporary checkout of the pushed head under MemCode's data folder,
+  removed afterwards. Uncommitted edits in the goal's folder never reach it. MemCode
+  asks the engine's GitHub reviewer (`review_github_pr`) with posting off, so nothing is
+  written to GitHub. When that can't run, for example because the Memtrace GitHub App
+  isn't installed on the repository, MemCode's own review of the diff from where the
+  branch left the target (`merge-base...head`) stands in, and the row says which ran
+  and why (`runtime/pr-review.ts`). Both report findings of medium severity and up.
+  Checks across modules are off in both, because the code graph follows the goal's
+  working folder rather than that exact commit.
+- **Build and tests on the proposed merge** checks out the target's tip in another
+  temporary checkout and runs `git merge --no-commit --no-ff` with the pull request's
+  head, with Git hooks off. Conflicts are named by file. A clean merge is built with the
+  project's **Build and test command**, run without a shell and stopped after 20
+  minutes. The row shows the command, its exit code, how long it took, the two commits
+  it tested and the end of its output (`runtime/pr-git.ts`, `runtime/pr-command.ts`).
+  With no command set, the row says nothing was built and offers the setting.
+- **GitHub merge status** is GitHub's answer: drafts, required reviews, required
+  checks, conflicts and branch rules. Checks GitHub doesn't require are shown but don't
+  block.
+
+The build and test command is a program and its arguments, such as `npm test` or
+`cargo test --workspace`, saved with the project on this computer
+(`buildAndTestCommand`). Shell operators such as `&&` and `|` are refused: put the
+steps in a script, such as `npm run verify`. On Windows, `npm`, `npx`, `pnpm` and
+`yarn` run through Node, as their batch files would.
+
+**Merge PR into dev** stays off, with the reason beside it, while GitHub's required
+reviews or checks are missing, pending or failing, while either check is running, when
+the proposed merge conflicts or its build failed or timed out, and when the pull
+request's head or the target moved since the proposed merge was checked (**Check the
+merge again** runs it again). Findings don't block the merge, and neither does a check
+that couldn't run; its row says why. A merge refused for another reason, such as a goal
+it waits for, says so in the same place.
+
+### Request fixes from the PR review
+
+Tick findings and choose **Request fixes**. Each finding goes to the one task in the
+goal that edited its file, by the task's recorded edits. If no task did, it goes to the
+one task whose scope covers the file. Otherwise you pick the task. Each task
+gets one follow-up through the same queue as **Request fixes** in task review, naming
+the review, the commits it read and each finding, and asking for the fix to be pushed to
+the pull request. A finding already sent says where it went. The next push is reviewed
+again. Findings aren't yet matched against the ones a task's own review showed.
 
 ## Keeping goals current
 

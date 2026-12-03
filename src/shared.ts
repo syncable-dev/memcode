@@ -370,6 +370,11 @@ export interface Project {
   branch: string;
   /** Where new work starts, chosen by the person. Unset: worked out from the repository. */
   baseBranch?: string;
+  /**
+   * The project's build and test command, as its program and arguments. The PR sheet
+   * runs it, without a shell, on a pull request's proposed merge. Unset: nothing is built.
+   */
+  buildAndTestCommand?: string[];
   repoId?: string;
   analysis: "idle" | "connecting" | "indexing" | "ready" | "error";
   analysisNote?: string;
@@ -1062,6 +1067,21 @@ export interface MemCodeAPI extends CodeReviewAPI {
   mergePullRequest(
     epicId: string,
   ): Promise<import("./pull-request").MergeResult>;
+  /**
+   * The PR sheet's checks before Merge: reads the PR's head and base, and starts the
+   * Memtrace PR review and the proposed merge when they are due.
+   */
+  mergeChecks(
+    epicId: string,
+    rerun?: import("./pull-request").PrCheckKind,
+  ): Promise<import("./pull-request").PrChecksView>;
+  /** Sends selected PR review findings to the tasks chosen for them. */
+  requestPullRequestFixes(
+    epicId: string,
+    fixes: import("./pull-request").PrFix[],
+  ): Promise<import("./pull-request").PrFixesResult>;
+  /** Saves the project's build and test command; an empty one clears it. */
+  setBuildCommand(projectId: string, command: string): Promise<string[]>;
   placeWork(
     projectId: string,
     request: string,
