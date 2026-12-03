@@ -25,6 +25,8 @@ export interface NewPullRequest {
   head: string;
   title: string;
   body: string;
+  /** Opened before the goal is accepted: marked ready when it is. */
+  draft?: boolean;
 }
 
 interface CheckRollupItem {
@@ -75,17 +77,28 @@ export class GitHubCli {
         pull.title,
         "--body-file",
         file,
+        ...(pull.draft ? ["--draft"] : []),
       ]),
     );
     const url = output.split("\n").pop();
     return url?.startsWith("https://") ? url : undefined;
   }
 
-  /** By its number when known: a branch can have had several pull requests. */
+  /** Takes a draft out of draft, so it can merge. */
+  async ready(cwd: string, number: number) {
+    await this.run(cwd, ["pr", "ready", String(number)]);
+  }
+
+  /**
+   * By its number when known: a branch can have had several pull requests. With
+   * `acceptsDraft`, being a draft is not a reason it can't merge: it is the goal's own
+   * draft, marked ready when the goal is accepted.
+   */
   async status(
     cwd: string,
     pull: { branch: string; number?: number },
     base: string,
+    acceptsDraft = false,
   ): Promise<PullRequestStatus | undefined> {
     const view = await this.run(cwd, [
       "pr",
@@ -99,6 +112,7 @@ export class GitHubCli {
       JSON.parse(view) as RawPullRequest,
       await this.defaultMergeMethod(cwd),
       base,
+      acceptsDraft,
     );
   }
 
@@ -142,6 +156,7 @@ export function readPullRequestStatus(
   raw: RawPullRequest,
   mergeMethod: MergeMethod | undefined,
   base: string,
+  acceptsDraft = false,
 ): PullRequestStatus {
   const status: PullRequestStatus = {
     number: raw.number,
@@ -161,7 +176,7 @@ export function readPullRequestStatus(
       ? { mergeCommit: raw.mergeCommit!.oid }
       : {}),
   };
-  const blocker = mergeBlocker(status, raw.mergeStateStatus, base);
+  const blocker = mergeBlocker(status, raw.mergeStateStatus, base, acceptsDraft);
   return {
     ...status,
     ...(blocker ? { mergeBlocker: blocker } : {}),
@@ -203,10 +218,11 @@ function mergeBlocker(
   status: PullRequestStatus,
   mergeState: string | undefined,
   base: string,
+  acceptsDraft: boolean,
 ): string | undefined {
   if (status.state === "merged") return "Already merged.";
   if (status.state === "closed") return "The pull request is closed.";
-  if (status.draft) return "The pull request is still a draft.";
+  if (status.draft && !acceptsDraft) return "The pull request is still a draft.";
   if (status.review === "changes-requested")
     return "A reviewer requested changes.";
   if (status.review === "review-required")

@@ -24,10 +24,17 @@ if (area === "pr" && action === "view") {
   if (option("--jq") === ".url") process.stdout.write(state.pr.url + "\n");
   else process.stdout.write(JSON.stringify(fields(state.pr)));
 } else if (area === "pr" && action === "create") {
-  state.pr = { ...state.created };
+  state.pr = { ...state.created, ...(args.includes("--draft") ? { isDraft: true } : {}) };
   save();
   process.stdout.write("Creating pull request\n" + state.pr.url + "\n");
+} else if (area === "pr" && action === "ready") {
+  state.pr.isDraft = false;
+  save();
 } else if (area === "pr" && action === "merge") {
+  if (state.pr.isDraft) {
+    process.stderr.write("Pull request is still a draft\n");
+    process.exit(1);
+  }
   state.pr.state = "MERGED";
   save();
 } else if (area === "repo" && action === "view") {

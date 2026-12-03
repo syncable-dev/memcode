@@ -12,7 +12,10 @@ import {
 } from "./branch-strategy";
 import { git, now } from "./local";
 
-type ReadChanges = (task: WorkItem) => Promise<WorkerChanges>;
+export type ReadChanges = (task: WorkItem) => Promise<WorkerChanges>;
+
+/** How teammates' work on a goal's own branch is named where a base's name would stand. */
+export const teamBranch = "the team's branch";
 type Register = (
   method: string,
   schema: z.ZodType,
@@ -115,27 +118,54 @@ export class GoalUpdates {
         return { merged: true, savedWork };
       }
       epic.resolving = { base, target, files, since: now(), taskId: "", folder: worktree };
-      const marked = await this.left(epic.resolving, worktree);
-      const whole = files.filter((file) => !marked.includes(file));
-      if (whole.length) {
-        // Deleted on one side, or not text: nothing in it shows whether it was resolved.
-        await git(worktree, ["merge", "--abort"]);
-        delete epic.resolving;
-        await this.deps.changed();
-        throw new Error(
-          `${whole.join(", ")}: one side deleted or replaced the whole file, so a worker cannot resolve it. Nothing was changed. Merge ${base} into ${epic.branch ?? "the goal's branch"} yourself, then go on here.`,
-        );
-      }
+      await this.refuseWholeFiles(epic, worktree);
     }
     const resolving = epic.resolving!;
     const task = await this.closestTo(tasks, resolving.files);
     resolving.taskId = task.id;
-    ask(
-      task,
-      `${resolving.base} was merged into this goal's branch, and it conflicts in ${resolving.files.join(", ")}. Each of those files holds both sides between conflict markers. Edit them so that what this goal does and what ${resolving.base} does both work, and leave no marker behind. Then run the project's tests and fix what the merge broke. Do not run git merge, commit, reset or checkout: MemCode commits the merge when you end.`,
-    );
+    ask(task, conflictBrief(resolving));
     await this.deps.changed();
     return { merged: false, savedWork, asked: task.identifier };
+  }
+
+  /**
+   * Teammates pushed changes to the same lines of the goal's own branch, and the merge is
+   * in the folder. The worker that just finished there reconciles it: it knows what its
+   * change was for. The merge is committed when that worker ends with no conflict left.
+   */
+  async resolveTeamWork(
+    epic: Epic,
+    task: WorkItem,
+    merge: { target: string; files: string[]; folder: string },
+  ): Promise<void> {
+    const ask = this.deps.askWorker;
+    if (!ask) throw new Error("Workers are not available.");
+    epic.resolving = {
+      base: teamBranch,
+      target: merge.target,
+      files: merge.files,
+      since: now(),
+      taskId: task.id,
+      folder: merge.folder,
+      shared: true,
+    };
+    await this.refuseWholeFiles(epic, merge.folder);
+    ask(task, conflictBrief(epic.resolving));
+    await this.deps.changed();
+  }
+
+  /** A file deleted on one side, or not text, shows nothing a worker could resolve: the merge is taken out. */
+  private async refuseWholeFiles(epic: Epic, worktree: string): Promise<void> {
+    const resolving = epic.resolving!;
+    const marked = await this.left(resolving, worktree);
+    const whole = resolving.files.filter((file) => !marked.includes(file));
+    if (!whole.length) return;
+    await git(worktree, ["merge", "--abort"]);
+    delete epic.resolving;
+    await this.deps.changed();
+    throw new Error(
+      `${whole.join(", ")}: one side deleted or replaced the whole file, so a worker cannot resolve it. Nothing was changed. Merge ${resolving.base} into ${epic.branch ?? "the goal's branch"} yourself, then go on here.`,
+    );
   }
   /** A worker's turn ended: a base it was bringing in is committed once nothing conflicts. */
   async workerEnded(task: WorkItem): Promise<void> {
@@ -192,10 +222,13 @@ export class GoalUpdates {
       await git(worktree, ["add", "-A"]);
       await git(worktree, ["commit", "--no-edit", "-m", `Update from ${base}`]);
     }
-    epic.baseRevision = target;
+    // Teammates' work on the goal's own branch says nothing about where its base is.
+    if (!epic.resolving!.shared) {
+      epic.baseRevision = target;
+      delete epic.mergedRevision;
+      delete epic.updateNeeded;
+    }
     delete epic.resolving;
-    delete epic.mergedRevision;
-    delete epic.updateNeeded;
     await this.deps.changed();
     void this.deps.refreshGraph?.(epic.id).catch(() => {});
   }
@@ -256,6 +289,10 @@ export class GoalUpdates {
 
 /** Its worker got to the end of what it was asked. */
 const isDone = (task: WorkItem) => task.run.state === "finished";
+
+/** What the worker that resolves a merge is told. */
+const conflictBrief = (resolving: NonNullable<Epic["resolving"]>) =>
+  `${resolving.base} was merged into this goal's branch, and it conflicts in ${resolving.files.join(", ")}. Each of those files holds both sides between conflict markers. Edit them so that what this goal does and what ${resolving.base} does both work, and leave no marker behind. Then run the project's tests and fix what the merge broke. Do not run git merge, commit, reset or checkout: MemCode commits the merge when you end.`;
 
 /** Why work on the branch waits while the base is being brought in. */
 export const stillResolving = (resolving: NonNullable<Epic["resolving"]>) =>
@@ -328,7 +365,7 @@ export async function bringIn(
  * The base is then merged as a commit that follows `merged`, so that only what both
  * sides did since is compared.
  */
-async function mergeOrUndo(
+export async function mergeOrUndo(
   cwd: string,
   target: string,
   base: string,

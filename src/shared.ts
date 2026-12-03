@@ -375,6 +375,11 @@ export interface Project {
    * runs it, without a shell, on a pull request's proposed merge. Unset: nothing is built.
    */
   buildAndTestCommand?: string[];
+  /**
+   * Commit and push each goal's work to its one branch when a task's worker finishes
+   * (ADR-0002). Set by the person, once, on this computer; absent means they were not asked.
+   */
+  publishAtFinish?: boolean;
   repoId?: string;
   analysis: "idle" | "connecting" | "indexing" | "ready" | "error";
   analysisNote?: string;
@@ -424,6 +429,18 @@ export interface Epic {
     taskId: string;
     /** Where it is being brought in. */
     folder?: string;
+    /** What is brought in is teammates' work on the goal's own branch, not its base. */
+    shared?: boolean;
+  };
+  /**
+   * On a project that publishes at finish: how the goal's branch stands on the remote.
+   * Published at a commit, or held with the reason, such as a worker still running.
+   */
+  publishing?: {
+    state: "published" | "held";
+    revision?: string;
+    reason?: string;
+    at: string;
   };
   /** The commit of this goal's branch that merged, when newer work goes on from it. */
   mergedRevision?: string;
@@ -1082,6 +1099,8 @@ export interface MemCodeAPI extends CodeReviewAPI {
   ): Promise<import("./pull-request").PrFixesResult>;
   /** Saves the project's build and test command; an empty one clears it. */
   setBuildCommand(projectId: string, command: string): Promise<string[]>;
+  /** Whether each goal's work is committed and pushed when a task finishes (ADR-0002). */
+  setPublishAtFinish(projectId: string, on: boolean): Promise<void>;
   placeWork(
     projectId: string,
     request: string,

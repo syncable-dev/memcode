@@ -165,6 +165,11 @@ export function registerPullRequests(
       .strict(),
     (input) => service.setBuildCommand(input.projectId, input.command),
   );
+  register(
+    "project:set-publish-at-finish",
+    z.object({ projectId: z.string().min(1).max(200), on: z.boolean() }).strict(),
+    (input) => service.setPublishAtFinish(input.projectId, input.on),
+  );
 }
 
 export function createPullRequestService(deps: PullRequestDependencies) {
@@ -205,7 +210,7 @@ export class PullRequestService {
     const project = this.project(epic);
     const cli = await this.gitHub();
     const status = cli
-      ? await cli.status(path, record, record.base).catch(() => undefined)
+      ? await cli.status(path, record, record.base, this.publishes(epic)).catch(() => undefined)
       : undefined;
     return this.prChecks.refresh(
       { epic, record, project, path, remote: await primaryRemote(path), status },
@@ -216,6 +221,17 @@ export class PullRequestService {
   async requestFixes(epicId: string, fixes: PrFix[]): Promise<PrFixesResult> {
     if (!this.prChecks) throw new Error("Request fixes isn't available here.");
     return this.prChecks.requestFixes(this.target(epicId).epic, fixes);
+  }
+
+  /**
+   * Whether the project commits and pushes each goal's work when a task finishes. The
+   * person says so once, on this computer; nothing is pushed for them before that.
+   */
+  async setPublishAtFinish(projectId: string, on: boolean): Promise<void> {
+    const project = this.deps.state().projects.find((item) => item.id === projectId);
+    if (!project || project.example) throw new Error("Choose a local project first.");
+    project.publishAtFinish = on;
+    await this.deps.changed();
   }
 
   /** The project's build and test command. Empty clears it. */
@@ -243,8 +259,14 @@ export class PullRequestService {
     const receipt = await collectEpicReceipt(state, epicId, this.readChanges());
     const text = composeEpicHandoff(receipt, handoffCredit(state.settings));
     const readiness = epicReadiness(state.tasks, epic);
-    const existing = this.record(epic);
-    const cli = existing ? await this.gitHub() : undefined;
+    const publishes = this.publishes(epic);
+    const cli = this.record(epic) || publishes ? await this.gitHub() : undefined;
+    // On a project that publishes, another computer may have opened the goal's pull request.
+    const existing =
+      this.record(epic) ??
+      (cli && publishes && facts.remote
+        ? await this.adopt(cli, path, epic, facts.branch, facts.base)
+        : undefined);
     const status =
       cli && existing ? await this.look(cli, epic, existing) : undefined;
     return {
@@ -376,7 +398,12 @@ export class PullRequestService {
     record: EpicPullRequest,
     starting?: Starting,
   ) {
-    const status = await cli.status(this.target(epic.id).path, record, record.base);
+    const status = await cli.status(
+      this.target(epic.id).path,
+      record,
+      record.base,
+      this.publishes(epic),
+    );
     const isEarlier =
       !record.number &&
       this.deps
@@ -419,13 +446,15 @@ export class PullRequestService {
       throw new Error(
         "Install the GitHub CLI (gh) and sign in to merge from MemCode. You can still merge on GitHub.",
       );
-    const status = await cli.status(path, record, record.base);
+    const status = await cli.status(path, record, record.base, this.publishes(epic));
     if (!status)
       throw new Error(
         "GitHub didn't return this pull request. Check that gh is signed in to the right account.",
       );
     if (status.state !== "merged") {
       if (status.mergeBlocker) throw new Error(status.mergeBlocker);
+      // The goal's own draft: accepting it is what makes it ready.
+      if (status.draft) await cli.ready(path, status.number);
       const gate = mergeGate({
         base: record.base,
         status,
@@ -633,6 +662,74 @@ export class PullRequestService {
       record,
     ];
     return record;
+  }
+
+  /** The project commits and pushes each goal's work when a task finishes (ADR-0002). */
+  private publishes(epic: Epic): boolean {
+    return !!this.project(epic).publishAtFinish;
+  }
+
+  /** The open pull request the goal's branch already has on GitHub, remembered here. */
+  private async adopt(
+    cli: GitHubCli,
+    path: string,
+    epic: Epic,
+    branch: string,
+    base: string,
+  ): Promise<EpicPullRequest | undefined> {
+    const url = await cli.existingUrl(path, branch).catch(() => undefined);
+    const number = url ? pullRequestNumber(url) : undefined;
+    if (!url || !number) return undefined;
+    const at = now();
+    const record: EpicPullRequest = {
+      epicId: epic.id,
+      branch,
+      base,
+      url,
+      number,
+      state: "open",
+      createdAt: at,
+      updatedAt: at,
+    };
+    const state = this.deps.state();
+    state.pullRequests = [...(state.pullRequests ?? []), record];
+    await this.deps.changed();
+    return record;
+  }
+
+  /**
+   * After a goal's branch was published: its one pull request. The first publish opens
+   * it as a draft, or adopts the one another computer opened; later ones note the push.
+   * Either way the push is reviewed and its merge built.
+   */
+  async ensureDraft(epicId: string): Promise<void> {
+    const { epic, path } = this.target(epicId);
+    if (!epic.branch || !this.publishes(epic)) return;
+    const cli = await this.gitHub();
+    if (!cli) return;
+    const revision = await git(path, ["rev-parse", `refs/heads/${epic.branch}`]).catch(
+      () => undefined,
+    );
+    let record = this.record(epic);
+    if (!record?.number) {
+      const plan = await this.plan(epicId);
+      record = plan.existing?.number ? plan.existing : undefined;
+      if (!record) {
+        const url = await cli.create(path, {
+          base: plan.base,
+          head: plan.branch,
+          title: plan.title,
+          body: plan.description,
+          draft: true,
+        });
+        if (!url) return;
+        record = this.remember(plan, { opened: "created", url }, revision);
+      }
+    }
+    record.pushedAt = now();
+    if (revision) record.revision = revision;
+    await this.deps.changed();
+    if (this.prChecks) void this.checks(epicId).catch(() => undefined);
   }
 
   /** The sheet shows the MemCode line checked until the person unchecks it. */

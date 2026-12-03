@@ -115,6 +115,42 @@ On a shared project every branch is named after the task that begins it, so two 
 that start the same goal before their boards have met can both push. Starting the same
 *task* on both is the case that is refused: the second push fails.
 
+## Publishing a goal's work on a shared project
+
+On a shared project MemCode asks once, in the accept drawer, whether to **publish this
+project's work for your team** (`publishAtFinish` on the project; ADR-0002). Turned on,
+this happens when a task's worker finishes (`runtime/goal-publish.ts`):
+
+1. Once no other worker is editing the goal on this computer, each finished task's files
+   are committed in a commit of their own, named after the task, in the order the tasks
+   finished. A file two tasks changed goes with the one that finished last. What no
+   finished task changed stays uncommitted. A worker that failed or was stopped
+   publishes nothing.
+2. What teammates pushed to the goal's branch meanwhile is fetched and merged in. A
+   running worker's files never change under it, which is why this waits for a quiet
+   moment: the drawer then reads "Publishes when FX-63 finishes."
+3. The branch is pushed. A push the remote refuses because the branch moved is followed
+   by another fetch, up to three times. Nothing is forced and nothing published is
+   rewritten.
+4. The goal's pull request is opened as a **draft**, or the one another computer opened
+   for the branch is adopted. Each push to it is reviewed and its merge built.
+   **Accept and merge** marks the draft ready, then merges it.
+
+When teammates changed the same lines, the merge stays in the goal's folder and the
+worker that just finished reconciles it, as **Have a worker resolve it** does for the
+integration branch. The goal is published when that worker ends with no conflict left.
+A file one side deleted or replaced whole cannot be handed to a worker: the merge is
+taken out and the drawer says why.
+
+Work that isn't committed and that the incoming changes would overwrite holds the
+publish, with the reason in the drawer. Turned off, or on a personal project, nothing
+is pushed without a click that lists the steps.
+
+Not built yet: a second computer still starts a goal on a branch of its own unless
+the goal's branch was brought there with Git; a finding on someone else's task is sent
+to their worker, not fixed here; and workers on different computers don't hear what the
+others are changing until a task finishes.
+
 ## Each goal works in its own space
 
 Every goal gets its own branch and an isolated workspace: a Git worktree that

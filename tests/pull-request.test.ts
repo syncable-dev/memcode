@@ -658,3 +658,101 @@ test("when a goal merges, open goals that use the same files and the open Quick 
     await rm(f.root, { recursive: true, force: true });
   }
 });
+
+/* Projects that publish at finish (ADR-0002): one draft pull request per goal. */
+
+async function publishingFixture(gitHub: FakeGitHub) {
+  const f = await fixture(gitHub);
+  (f.state.projects[0] as Project).publishAtFinish = true;
+  await git(f.repo, ["add", "-A"]);
+  await git(f.repo, ["commit", "-m", "MC-41: Story mc-41"]);
+  await git(f.repo, ["push", "-u", "origin", "epic/mc-12"]);
+  return f;
+}
+
+test("a published goal gets one draft pull request, opened once", async () => {
+  const f = await publishingFixture({ pr: null, created: openPullRequest });
+  try {
+    await f.service.ensureDraft("e1");
+    await f.service.ensureDraft("e1");
+    const creates = (await f.ghCalls()).filter((call) => call[1] === "create");
+    assert.equal(creates.length, 1);
+    assert.ok(creates[0].includes("--draft"));
+    assert.deepEqual(
+      f.state.pullRequests?.map((item) => [item.number, item.state, item.branch]),
+      [[42, "open", "epic/mc-12"]],
+    );
+    assert.equal(
+      f.state.pullRequests?.[0].revision,
+      await git(f.repo, ["rev-parse", "HEAD"]),
+    );
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("the pull request another computer opened for the branch is adopted, not opened again", async () => {
+  const f = await publishingFixture({ pr: openPullRequest });
+  try {
+    await f.service.ensureDraft("e1");
+    assert.equal((await f.ghCalls()).some((call) => call[1] === "create"), false);
+    assert.equal(f.state.pullRequests?.[0].url, openPullRequest.url);
+    // Opening the goal on a computer that has no record of it finds it too.
+    f.state.pullRequests = [];
+    const plan = await f.service.plan("e1");
+    assert.equal(plan.existing?.number, 42);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("a project that doesn't publish at finish never looks for a pull request it didn't open", async () => {
+  const f = await fixture({ pr: openPullRequest });
+  try {
+    const plan = await f.service.plan("e1");
+    assert.equal(plan.existing, undefined);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("accepting a goal marks its draft ready, then merges it", async () => {
+  const f = await publishingFixture({
+    pr: { ...openPullRequest, isDraft: true },
+    mergeMethod: "SQUASH",
+  });
+  try {
+    await f.service.ensureDraft("e1");
+    const plan = await f.service.plan("e1");
+    assert.equal(plan.status?.draft, true);
+    assert.equal(plan.status?.mergeBlocker, undefined, "the goal's own draft doesn't block accepting it");
+    await f.service.merge("e1");
+    const calls = (await f.ghCalls()).map((call) => call.slice(0, 2).join(" "));
+    assert.ok(calls.indexOf("pr ready") >= 0 && calls.indexOf("pr ready") < calls.indexOf("pr merge"));
+    assert.equal(f.state.pullRequests?.[0].state, "merged");
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("someone else's draft still blocks a merge on a project that doesn't publish", async () => {
+  const f = await fixture({ pr: { ...openPullRequest, isDraft: true }, mergeMethod: "SQUASH" });
+  try {
+    f.state.pullRequests = [
+      {
+        epicId: "e1",
+        branch: "epic/mc-12",
+        base: "main",
+        url: openPullRequest.url,
+        number: 42,
+        state: "open",
+        createdAt: "2026-11-20T10:00:00.000Z",
+        updatedAt: "2026-11-20T10:00:00.000Z",
+      },
+    ];
+    const plan = await f.service.plan("e1");
+    assert.match(plan.status?.mergeBlocker ?? "", /draft/);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});

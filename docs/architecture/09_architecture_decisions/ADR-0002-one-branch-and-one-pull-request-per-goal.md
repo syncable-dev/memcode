@@ -105,3 +105,23 @@ Not chosen:
 
 - 2026-12-03: the accept flow in four steps (What ships, Code review, Checks, Merge) and
   **Fix now** on a finding, for tasks whose worker is on this computer.
+- 2026-12-03: publishing at task finish on a project that turned it on (decisions 2, 3,
+  6 and 7), in `runtime/goal-publish.ts`: per-task commits at a quiet moment, teammates'
+  work merged in, the push, and conflicts handed to the worker that just finished.
+  Decision 4: a draft pull request at the first publish, adoption of the one a branch
+  already has, and ready-on-accept. Verified against two clones of one remote in tests,
+  not yet on two real computers.
+
+## Still to build
+
+- Decision 1 for a goal that two computers start independently: the second computer has
+  to adopt the branch on the shared board instead of naming one of its own
+  (`runtime/goal-branch.ts`, `runtime/epic-workspace.ts`, `runtime/sharing/board`).
+- Fetching a goal's branch when a teammate opens it, and showing its tasks and changes
+  from the fetched branch instead of the copy sent through MemSync.
+- Decision 5 for someone else's task: a fix worker on the reviewer's computer.
+- Publishing while a follow-up is queued for the same task: the turn's end publishes
+  before the queue is dispatched, which has not been checked under load.
+- Fleet's declarations crossing computers, and Decisions shared between people.
+- Clean task reviews advancing to Ready for acceptance by themselves, and a project
+  setting for who must accept.

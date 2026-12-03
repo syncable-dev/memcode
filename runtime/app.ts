@@ -131,6 +131,7 @@ import { epicAnalysisProject } from "./epic-checkout";
 import { retireShippedGoal, retryShippedGoalCleanup } from "./shipped-goal";
 import { GoalStandings, registerGoalStandings } from "./goal-standing";
 import { createReadonlyReviewAgent } from "./review-agent";
+import { GoalPublisher } from "./goal-publish";
 import { SpeechManager, registerSpeech } from "./speech";
 import { speechSettingsSchema } from "../src/speech";
 import {
@@ -1827,7 +1828,18 @@ export async function createRuntime(
       },
     }),
   );
-  workers.turnEnded = (task) => goalUpdates.workerEnded(task);
+  // On a project that publishes at finish, a finished turn sends the goal's work to the team.
+  const goalPublisher = new GoalPublisher({
+    state,
+    changed,
+    readChanges: readGoalChanges,
+    updates: goalUpdates,
+    pullRequestFor: (epicId) => pullRequests.ensureDraft(epicId),
+  });
+  workers.turnEnded = async (task) => {
+    await goalUpdates.workerEnded(task);
+    await goalPublisher.workerEnded(task);
+  };
   // Open goals that change the same files; it also makes the merge of such a goal wait.
   registerGoalOverlaps(register, new GoalOverlaps({ state, changed, readChanges: readGoalChanges }), handlers);
   register("retrieval:status", z.undefined(), () => retrieval.status());

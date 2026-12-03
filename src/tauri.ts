@@ -457,6 +457,8 @@ export async function installNativeBridge(): Promise<void> {
       call("epic:pull-request-fixes", { epicId, fixes }),
     setBuildCommand: (projectId, command) =>
       call("project:set-build-command", { projectId, command }),
+    setPublishAtFinish: (projectId, on) =>
+      call("project:set-publish-at-finish", { projectId, on }),
     updateGoalFromBase: (epicId) => call("epic:update-from-base", { epicId }),
     resolveGoalUpdate: (epicId) => call("epic:resolve-update", { epicId }),
     undoGoalUpdate: (epicId) => call("epic:undo-update", { epicId }),

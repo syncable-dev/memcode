@@ -75,6 +75,7 @@ export function AcceptanceDrawer({ goal, project, state, openTask, notify, close
           <ShippedOverview goal={goal} state={state} notify={notify} />
         ) : (
           <>
+            <PublishAtFinish project={project} goal={goal} state={state} notify={notify} />
             <BringBaseIn goal={goal} tasks={facts.tasks} notify={notify} />
             <PullRequestPanel
               epic={goal}
@@ -278,6 +279,72 @@ function useTaskChanges(task: WorkItem): WorkerChanges | undefined {
     };
   }, [task.id, finishedAt]);
   return changes;
+}
+
+/**
+ * On a shared project: whether each goal's work is committed and pushed when a task
+ * finishes, so teammates can review and fix it from their own computers. Asked once;
+ * after that it says how the goal's branch stands.
+ */
+function PublishAtFinish({
+  project,
+  goal,
+  state,
+  notify,
+}: {
+  project: Project;
+  goal: Epic;
+  state: AppState;
+  notify: (message: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const shared = state.sharedProjectLinks?.some((link) => link.projectId === project.id);
+  if (!shared || project.example) return null;
+  const choose = async (on: boolean) => {
+    setBusy(true);
+    try {
+      await window.memcode.setPublishAtFinish(project.id, on);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (project.publishAtFinish === undefined)
+    return (
+      <div className="acceptance-publish ask">
+        <p>
+          <strong>Publish this project's work for your team?</strong> When a task finishes,
+          MemCode commits its files and pushes the goal's branch to your remote. Teammates
+          can then review and fix it from their own computers, and each goal has one pull
+          request.
+        </p>
+        <div>
+          <button className="button secondary" disabled={busy} onClick={() => void choose(false)}>
+            Not now
+          </button>
+          <button className="button primary" disabled={busy} onClick={() => void choose(true)}>
+            {busy && <Spinner size={11} />}
+            Turn on
+          </button>
+        </div>
+      </div>
+    );
+  const publishing = goal.publishing;
+  return (
+    <div className="acceptance-publish">
+      <p>
+        {!project.publishAtFinish
+          ? "This project's work is pushed only when you click."
+          : publishing?.state === "published"
+            ? `Published for your team at ${publishing.revision?.slice(0, 7) ?? "its latest commit"}.`
+            : (publishing?.reason ?? "Published for your team when a task finishes.")}
+      </p>
+      <button className="text-button" disabled={busy} onClick={() => void choose(!project.publishAtFinish)}>
+        {project.publishAtFinish ? "Turn off" : "Publish when tasks finish"}
+      </button>
+    </div>
+  );
 }
 
 /**

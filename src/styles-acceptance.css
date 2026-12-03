@@ -93,6 +93,32 @@
   color: #a9b6a6;
 }
 
+.acceptance-publish {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 30px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.acceptance-publish p {
+  margin: 0;
+  max-width: 56ch;
+  line-height: 1.5;
+}
+.acceptance-publish.ask {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfdf8;
+  color: var(--ink);
+}
+.acceptance-publish.ask > div {
+  display: flex;
+  gap: 8px;
+}
 .acceptance-base {
   display: flex;
   flex-wrap: wrap;
