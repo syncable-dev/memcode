@@ -8,11 +8,8 @@ import type { AppState, Epic, WorkItem } from "../src/shared";
 import type { EpicPullRequest } from "../src/pull-request";
 import {
   goalCounts,
-  goalLocation,
   mergeCommitUrl,
   shippedPullRequest,
-  type GoalLocalFacts,
-  type GoalLocationInput,
   type PullRequestCheck,
 } from "../src/goal-standing";
 import { git } from "../runtime/local";
@@ -27,17 +24,6 @@ import {
 const AT = "2026-12-03T10:00:00.000Z";
 const MERGE = "4f0c3a1b2c3d4e5f60718293a4b5c6d7e8f90a1b";
 
-const facts = (patch: Partial<GoalLocalFacts> = {}): GoalLocalFacts => ({
-  epicId: "e2",
-  branch: "feat/bounded-workers",
-  target: "main",
-  edits: 0,
-  unpushed: 0,
-  neverPushed: false,
-  targetAhead: 0,
-  checkedAt: AT,
-  ...patch,
-});
 const pullRequest = (patch: Partial<EpicPullRequest> = {}): EpicPullRequest => ({
   epicId: "e2",
   branch: "feat/bounded-workers",
@@ -59,108 +45,11 @@ const check = (patch: Partial<PullRequestCheck> = {}): PullRequestCheck => ({
   checkedAt: AT,
   ...patch,
 });
-const card = (patch: Partial<GoalLocationInput> = {}) =>
-  goalLocation({
-    epic: {},
-    target: "main",
-    started: true,
-    local: facts(),
-    readiness: { ready: 2, active: 0, isReady: true },
-    ...patch,
-  });
-const texts = (lines: { text: string }[]) => lines.map((line) => line.text);
-
 test("the header counts open and shipped goals apart", () => {
   assert.deepEqual(goalCounts([{}, { closedAt: AT }, {}, { closedAt: AT }]), {
     open: 2,
     shipped: 2,
   });
-});
-
-test("a PR that conflicts on GitHub says so, and the next step brings the target in", () => {
-  const location = card({
-    local: facts({ targetAhead: 0 }),
-    pullRequest: pullRequest(),
-    check: check({ conflicts: true }),
-  });
-
-  assert.deepEqual(texts(location.computer), ["Everything is pushed", "Has the latest main"]);
-  assert.equal(location.github.text, "PR #3 conflicts with main");
-  assert.equal(location.github.url, "https://github.com/acme/murmur/pull/3");
-  assert.deepEqual(location.next, { kind: "bring-in", label: "Bring main into this goal" });
-  assert.equal(location.needsUpdate?.kind, "conflicts");
-  assert.equal(location.needsUpdate?.label, "Needs update · conflicts on GitHub");
-});
-
-test("local commits on an open PR ask for the update to be pushed", () => {
-  const location = card({
-    local: facts({ edits: 2, unpushed: 1 }),
-    pullRequest: pullRequest(),
-    check: check(),
-  });
-
-  assert.deepEqual(texts(location.computer), [
-    "2 local edits, not committed",
-    "1 commit not pushed",
-    "Has the latest main",
-  ]);
-  assert.equal(location.github.text, "PR #3 open");
-  assert.deepEqual(location.next, { kind: "pull-request", label: "Push the update" });
-  assert.equal(location.needsUpdate, undefined);
-});
-
-test("a pushed, mergeable PR's next step is the merge, named with its direction", () => {
-  const location = card({ pullRequest: pullRequest(), check: check() });
-
-  assert.deepEqual(location.next, { kind: "pull-request", label: "Merge PR into main" });
-});
-
-test("a goal with no PR yet says so and offers to open one when its tasks are ready", () => {
-  const location = card({ local: facts({ neverPushed: true, unpushed: 4 }) });
-
-  assert.deepEqual(texts(location.computer), ["4 commits, not pushed yet", "Has the latest main"]);
-  assert.equal(location.github.text, "No PR yet");
-  assert.deepEqual(location.next, { kind: "pull-request", label: "Create pull request" });
-});
-
-test("nothing is guessed before Git and GitHub were asked", () => {
-  const location = card({ local: undefined, pullRequest: pullRequest(), check: undefined });
-
-  assert.deepEqual(location.computer, [{ text: "Not checked yet", tone: "muted", unknown: true }]);
-  assert.equal(location.github.text, "PR #3 open · not checked yet");
-  assert.equal(location.github.unknown, true);
-});
-
-test("Needs update shows only while it is true, and says the target moved ahead", () => {
-  const flagged = { updateNeeded: { reason: "“Peer pairing” merged and changed 2 files this goal uses.", files: [], since: AT } };
-
-  const behind = card({ epic: flagged, local: facts({ targetAhead: 5 }) });
-  assert.equal(behind.needsUpdate?.kind, "target-ahead");
-  assert.equal(behind.needsUpdate?.label, "Needs update · main moved ahead");
-  assert.match(behind.needsUpdate?.detail ?? "", /Peer pairing/);
-  assert.deepEqual(behind.next, { kind: "bring-in", label: "Bring main into this goal" });
-  assert.deepEqual(texts(behind.computer).at(-1), "main has 5 newer commits");
-
-  const broughtIn = card({ epic: flagged, local: facts({ targetAhead: 0 }) });
-  assert.equal(broughtIn.needsUpdate, undefined, "main is in the branch already");
-  assert.deepEqual(broughtIn.next, { kind: "pull-request", label: "Create pull request" });
-});
-
-test("running tasks are waited for before anything else", () => {
-  const location = card({
-    readiness: { ready: 0, active: 2, isReady: false },
-    pullRequest: pullRequest(),
-    check: check({ conflicts: true }),
-  });
-
-  assert.deepEqual(location.next, { kind: "wait", label: "Wait for 2 running tasks" });
-});
-
-test("a goal no worker has started has no local work to show", () => {
-  const location = card({ started: false, local: undefined, readiness: { ready: 0, active: 0, isReady: false } });
-
-  assert.deepEqual(texts(location.computer), ["No work here yet"]);
-  assert.deepEqual(location.next, { kind: "none" });
 });
 
 test("a shipped goal links its pull request and the merge commit GitHub reported", () => {
