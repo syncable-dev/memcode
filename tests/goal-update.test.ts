@@ -320,7 +320,7 @@ test("a merge that was ended in the folder is not recorded as done", async () =>
     await f.updates.resolveWithWorker("e1");
     await git(f.goal, ["merge", "--abort"]);
     f.task.run.state = "finished";
-    await assert.rejects(f.updates.workerEnded(f.task), /Update from dev again/);
+    await assert.rejects(f.updates.workerEnded(f.task), /Bring dev into this goal again/);
     assert.equal(f.epic.resolving, undefined);
     assert.ok(f.epic.updateNeeded, "it still needs its update");
   } finally {

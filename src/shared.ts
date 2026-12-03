@@ -405,6 +405,8 @@ export interface Epic {
   tracker?: import("./tracker").TrackedItem;
   /** Why this shipped goal's checkout is still on disk, when MemCode had to keep it. */
   checkoutKept?: string;
+  /** A shipped branch's folder MemCode still has to tidy up, and can try again. */
+  cleanupPending?: import("./goal-standing").CleanupPending;
   /** Another goal merged code this goal uses, or dev moved under a Quick changes batch. */
   updateNeeded?: { reason: string; files: string[]; since: string };
   /** The base is merged into the branch here, and these files still conflict with it. */
@@ -503,6 +505,8 @@ export interface AppState {
   /** What each worker is changing right now, and what it changed lately. */
   fleetDeclarations?: import("./fleet").FleetDeclaration[];
   pullRequests?: import("./pull-request").EpicPullRequest[];
+  /** What GitHub last said about each goal's pull requests, for the Roadmap. */
+  pullRequestChecks?: import("./goal-standing").PullRequestCheck[];
   fleetProposals?: FleetProposal[];
   qualitySnapshots: QualitySnapshot[];
   cycles: Cycle[];
@@ -1079,6 +1083,20 @@ export interface MemCodeAPI extends CodeReviewAPI {
   }>;
   /** Takes an update that still conflicts out again. */
   undoGoalUpdate(epicId: string): Promise<void>;
+  /** What Git on this computer says about each open goal's branch. */
+  goalStandings(
+    projectId: string,
+    refresh?: boolean,
+  ): Promise<import("./goal-standing").GoalLocalFacts[]>;
+  /** Asks GitHub about the project's pull requests that are due a look, or all with force. */
+  checkGoalPullRequests(
+    projectId: string,
+    force?: boolean,
+  ): Promise<{ checked: number; unavailable?: string }>;
+  /** Opens the commit a goal's pull request merged as, on GitHub. */
+  openMergeCommit(epicId: string, number: number): Promise<void>;
+  /** Tidies up a shipped branch's folder again. Its merge and task records stay. */
+  retryGoalCleanup(epicId: string): Promise<{ done: boolean; reason?: string }>;
   setHandoffAttribution(
     attribution: import("./handoff").HandoffAttribution,
   ): Promise<void>;

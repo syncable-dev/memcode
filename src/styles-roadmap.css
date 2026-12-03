@@ -1210,13 +1210,10 @@
 .base-branch-picker.mc-select-trigger:hover {
   background: #ecf3ea;
 }
-/* A shipped goal whose checkout MemCode had to keep, and why. */
-.roadmap-kept-checkout {
-  display: block;
-  margin-top: 6px;
-  font-size: 10px;
-  line-height: 1.5;
-  color: #8a7445;
+.base-branch-label {
+  font-size: 11px;
+  color: #687d6e;
+  white-space: nowrap;
 }
 /* What happens after the merge, not yet done: quieter than the checked steps. */
 .pr-done li.pr-done-next {
@@ -1224,4 +1221,214 @@
 }
 .pr-done li.pr-done-next > svg {
   color: #9cb19f;
+}
+.roadmap-summary-dot {
+  margin: 0 10px;
+  color: #b5c8b8;
+}
+
+/* Where a goal's code is: this computer, GitHub, and the one thing to do next. */
+.epic-where {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: -3px 19px 14px;
+  padding: 9px 11px;
+  border: 1px solid #e7eee3;
+  border-radius: 8px;
+  background: #fafcf8;
+  font-size: 11px;
+  color: #4f6556;
+}
+.epic-where-refresh {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: #9cb19f;
+}
+.epic-where-refresh:hover:not(:disabled) {
+  background: #eef4eb;
+  color: #2a7d56;
+}
+.epic-where-row,
+.epic-where-next {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+.epic-where-row > span,
+.epic-where-next > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: #7c9183;
+  white-space: nowrap;
+}
+.epic-where-row > span > svg {
+  flex: none;
+  color: #9cb19f;
+}
+.epic-where-row > p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 0;
+  padding-right: 18px;
+  line-height: 1.5;
+}
+.epic-where-row > p > span,
+.epic-where-row > p > button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.epic-where .ok {
+  color: #2a7d56;
+}
+.epic-where .warn {
+  color: #9a6a12;
+  font-weight: 600;
+}
+.epic-where .muted {
+  color: #7c9183;
+}
+.epic-where-row > p > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  font-size: 11px;
+  text-align: left;
+  color: #2a7d56;
+}
+.epic-where-row > p > button.warn {
+  color: #9a6a12;
+}
+.epic-where-row > p > button.muted {
+  color: #7c9183;
+}
+.epic-where-row > p > button:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.epic-where-row code {
+  font: 10px var(--mono);
+}
+.epic-where-next {
+  align-items: center;
+  margin-top: 3px;
+  padding-top: 7px;
+  border-top: 1px solid #edf2e7;
+}
+.epic-where-next > p {
+  margin: 0;
+  color: #687d6e;
+}
+.epic-where-next > button {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid #cfe6d8;
+  border-radius: 6px;
+  background: #eaf6ee;
+  font-size: 11px;
+  font-weight: 600;
+  color: #0d8f7f;
+}
+.epic-where-next > button:hover:not(:disabled) {
+  background: #dff1e6;
+  color: #07665a;
+}
+.epic-where-next > button.bring-in {
+  border-color: #eedcb4;
+  background: #fbf3e2;
+  color: #9a6a12;
+}
+.epic-where-next > button.bring-in:hover:not(:disabled) {
+  background: #f7ead0;
+  color: #7a5510;
+}
+.epic-where-next > button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* A shipped branch's folder is still here: what is left, a retry and the raw error. */
+.epic-cleanup {
+  margin: -3px 19px 14px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fdf6e6;
+  color: #7a5510;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.epic-cleanup > p {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+}
+.epic-cleanup > p > svg {
+  flex: none;
+  margin-top: 3px;
+}
+.epic-cleanup > div {
+  display: flex;
+  gap: 14px;
+  margin: 6px 0 0 17px;
+}
+.epic-cleanup button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: inherit;
+}
+.epic-cleanup button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.epic-cleanup > pre {
+  margin: 7px 0 0 17px;
+  padding: 7px 9px;
+  max-height: 140px;
+  overflow: auto;
+  border-radius: 6px;
+  background: #fffaf0;
+  border: 1px solid #f0e2c4;
+  font: 10px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Goals that shipped: listed apart from the plan, with their pull request. */
+.roadmap-shipped .phase-number {
+  display: grid;
+  place-items: center;
+  color: #62a480;
+}
+.epic-card.shipped {
+  background: #fcfefb;
+}
+.epic-card.shipped .epic-title {
+  padding-bottom: 12px;
+}
+.epic-state.shipped {
+  color: #2a7d56;
+  font-weight: 600;
+}
+button.epic-state.shipped:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
