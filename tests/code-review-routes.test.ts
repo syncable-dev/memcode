@@ -95,6 +95,25 @@ test("the actual runtime routes a card into its dedicated review and final accep
           "code-review:reopen-finding",
           { taskId: story.id, runId: "unstarted", findingId: "finding" },
         ],
+        [
+          "code-review:add-finding",
+          {
+            taskId: story.id,
+            runId: "unstarted",
+            title: "An observation",
+            text: "A person's note",
+          },
+        ],
+        [
+          "code-review:attach-evidence",
+          {
+            taskId: story.id,
+            runId: "unstarted",
+            command: "npm test",
+            exitCode: 0,
+            revision: "abc",
+          },
+        ],
       ] as const)
         await assert.rejects(
           runtime.request(method, input),
