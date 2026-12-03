@@ -248,7 +248,9 @@ export function shippedPullRequest(
   const pullRequest = (pullRequests ?? [])
     .filter((item) => item.epicId === goal.id && item.state === "merged")
     .at(-1);
-  const mergeCommit = checkFor(checks, pullRequest)?.mergeCommit;
+  // A merge from the PR sheet records its commit at once; GitHub's answer can come later.
+  const mergeCommit =
+    checkFor(checks, pullRequest)?.mergeCommit ?? pullRequest?.mergeCommit;
   return { pullRequest, ...(mergeCommit ? { mergeCommit } : {}) };
 }
 

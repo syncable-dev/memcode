@@ -226,7 +226,10 @@ export class GoalStandings {
     const record = (state.pullRequests ?? []).find(
       (item) => item.epicId === epicId && item.number === number,
     );
-    const url = mergeCommitUrl(record?.url, checkFor(state.pullRequestChecks, record)?.mergeCommit);
+    const url = mergeCommitUrl(
+      record?.url,
+      checkFor(state.pullRequestChecks, record)?.mergeCommit ?? record?.mergeCommit,
+    );
     if (!url || !this.deps.openWebPage)
       throw Error("MemCode hasn't checked this pull request's merge commit yet. Refresh, then try again.");
     await this.deps.openWebPage(url);
@@ -259,7 +262,8 @@ export function dueForCheck(
     // Never pushed anywhere GitHub knows. One opened in the browser is found by its branch.
     if (!record.number && !record.url) return false;
     const check = checkFor(checks, record);
-    if (record.state === "merged") return !check?.mergeCommit && (force || !check);
+    if (record.state === "merged")
+      return !(check?.mergeCommit ?? record.mergeCommit) && (force || !check);
     return force || !check || at - Date.parse(check.checkedAt) >= GITHUB_FRESH_MS;
   });
 }
