@@ -57,4 +57,6 @@ export interface WorkerCheckResult {
   finishedAt: string;
   linked: boolean;
   timedOut: boolean;
+  /** The command MemCode ran. Absent on checks saved by older versions. */
+  command?: { program: string; args: string[]; cwd?: string };
 }

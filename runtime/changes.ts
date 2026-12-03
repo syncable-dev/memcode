@@ -53,18 +53,33 @@ function exactScope(task: WorkItem) {
     ]),
   ];
 }
-function decode(bytes: Buffer) {
+export type SourceEncoding = "utf-8" | "windows-1252";
+/**
+ * Source text as it was saved, or undefined for binary content (a NUL byte).
+ * Text that is not valid UTF-8 is still text: Windows tools such as Windows
+ * PowerShell 5.1 save in the Windows code page, so it is read as Windows-1252.
+ */
+export function decodeSource(
+  bytes: Buffer,
+): { text: string; encoding: SourceEncoding } | undefined {
+  if (bytes.includes(0)) return undefined;
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return {
+      text: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      encoding: "utf-8",
+    };
   } catch {
-    return undefined;
+    return {
+      text: new TextDecoder("windows-1252").decode(bytes),
+      encoding: "windows-1252",
+    };
   }
 }
 function fileState(bytes: Buffer): Baseline {
   return {
     hash: createHash("sha256").update(bytes).digest("hex"),
     bytes: bytes.length,
-    binary: bytes.includes(0) || decode(bytes) === undefined,
+    binary: decodeSource(bytes) === undefined,
     content: bytes,
   };
 }
@@ -331,7 +346,7 @@ export class WorkerChangeJournal {
     };
     if (binary) return file;
     const text = (state: Baseline) =>
-      state.content ? decode(state.content)! : "";
+      state.content ? decodeSource(state.content)!.text : "";
     const patch = structuredPatch(path, path, text(before), text(after), "", "", {
       context: 3,
     });

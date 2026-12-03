@@ -421,6 +421,10 @@ export async function installNativeBridge(): Promise<void> {
       call("code-review:request-fixes", { taskId, runId, findingIds, text }),
     acceptCodeReview: (taskId, runId, reason) =>
       call("code-review:accept", { taskId, runId, reason }),
+    addCodeReviewFinding: (taskId, runId, input) =>
+      call("code-review:add-finding", { taskId, runId, ...input }),
+    attachCodeReviewTestEvidence: (taskId, runId, input) =>
+      call("code-review:attach-evidence", { taskId, runId, ...input }),
     stopWorker: (id) => call("worker:stop", id),
     createEpic: (input) => call("epic:create", input),
     updateEpic: (id, patch) => call("epic:update", { id, patch }),
