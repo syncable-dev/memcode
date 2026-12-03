@@ -1659,3 +1659,288 @@ test("a failed summary callback rolls back triage before the authoritative repor
     await f.close();
   }
 });
+
+const reviewerActor = () => ({
+  id: "account-1",
+  name: "Test reviewer",
+  source: "memtrace" as const,
+});
+
+test("sent findings record which worker received them and when, and the record carries to the next review", async () => {
+  const f = await fixture(),
+    client = f.manager({ actor: reviewerActor });
+  try {
+    addReviewFinding(f);
+    await client.start("t");
+    const run = await f.settled(client),
+      finding = run.findings[0];
+    await client.requestFixes("t", run.id, [finding.id], "Keep the API.");
+    const sent = (await client.get("t"))!;
+    assert.equal(sent.state, "stale");
+    const [request, ...more] = sent.fixRequests ?? [];
+    assert.deepEqual(more, []);
+    assert.deepEqual(request.worker, {
+      taskId: "t",
+      identifier: "MC-1",
+      harness: "cursor",
+    });
+    assert.equal(request.actor?.name, "Test reviewer");
+    assert.equal(request.withInstruction, true);
+    assert.ok(!Number.isNaN(Date.parse(request.at)));
+    assert.deepEqual(
+      request.findings.map(({ id, path, line }) => ({ id, path, line })),
+      [{ id: finding.id, path: "src/main.ts", line: 1 }],
+    );
+    assert.match(
+      sent.messages.at(-1)!.text,
+      /^Sent 1 finding and your instructions to the MC-1 worker \(Cursor\)\.\n\n- .+ · src\/main\.ts:1$/,
+    );
+    assert.equal(f.fixes.length, 1, "the worker brief is unchanged");
+
+    await client.start("t");
+    const next = await f.settled(client);
+    assert.notEqual(next.id, run.id);
+    assert.deepEqual(next.fixRequests, sent.fixRequests);
+  } finally {
+    await client.close();
+    await f.close();
+  }
+});
+
+test("a written reviewer observation becomes a selectable finding a person can send", async () => {
+  const f = await fixture();
+  const client = f.manager({
+    actor: reviewerActor,
+    reviewer: {
+      ask: async () => ({
+        harness: "cursor",
+        model: "review-model",
+        text: "The early return in src/main.ts:1 skips the audit log.",
+      }),
+    },
+  });
+  let restored: CodeReviewManager | undefined;
+  try {
+    await client.start("t");
+    let run = await f.settled(client);
+    const deadline = Date.now() + 5000;
+    while (run.reviewer?.state === "running" && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      run = (await client.get("t"))!;
+    }
+    assert.equal(run.findings.length, 0);
+    assert.equal(run.outcome, "ready");
+    const said = run.messages.find((message) => message.role === "assistant")!;
+    const system = run.messages.find((message) => message.role === "system")!;
+    const input = {
+      title: "The early return skips the audit log",
+      text: said.text,
+      path: "src/main.ts",
+      line: 1,
+      messageId: said.id,
+    };
+    for (const [bad, error] of [
+      [{ title: " " }, /title/],
+      [{ text: "" }, /Describe/],
+      [{ path: "../outside.ts" }, /inside this project/],
+      [{ path: "C:/outside.ts" }, /inside this project/],
+      [{ path: undefined }, /line needs a file/],
+      [{ line: 0 }, /positive whole number/],
+      [{ messageId: system.id }, /from this review's conversation/],
+    ] as const)
+      await assert.rejects(
+        client.addObservation("t", run.id, { ...input, ...bad }),
+        error,
+      );
+    await assert.rejects(
+      client.addObservation("t", "another-run", input),
+      /no longer the current review/,
+    );
+
+    const added = await client.addObservation("t", run.id, input);
+    const finding = added.findings.at(-1)!;
+    assert.equal(finding.provenance, "observation");
+    assert.equal(finding.severity, "info");
+    assert.equal(finding.title, input.title);
+    assert.equal(finding.explanation, said.text);
+    assert.equal(finding.path, "src/main.ts");
+    assert.equal(finding.line, 1);
+    assert.equal(finding.addedBy?.actor.name, "Test reviewer");
+    assert.equal(finding.addedBy?.messageId, said.id);
+    assert.equal(added.outcome, "changes-requested");
+    assert.deepEqual(
+      activeCodeReviewFindings(added).map((item) => item.id),
+      [finding.id],
+    );
+    assert.equal(f.task.codeReview?.findingCount, 1);
+    assert.match(added.messages.at(-1)!.text, /Added by Test reviewer/);
+    await assert.rejects(
+      client.addObservation("t", run.id, input),
+      /already a finding/,
+    );
+    await assert.rejects(client.accept("t", run.id), /Resolve/);
+    const dismissed = await client.dismissFinding(
+      "t",
+      run.id,
+      finding.id,
+      "other",
+      "Handled in another task.",
+    );
+    assert.equal(dismissed.outcome, "ready");
+    assert.equal(
+      (await client.reopenFinding("t", run.id, finding.id)).outcome,
+      "changes-requested",
+    );
+
+    await client.requestFixes("t", run.id, [finding.id]);
+    assert.equal(f.fixes.length, 1);
+    assert.match(f.fixes[0], /src\/main\.ts:1: The early return/);
+    await assert.rejects(
+      client.addObservation("t", run.id, { ...input, title: "Another" }),
+      /current completed review/,
+      "a sent, now stale review takes no new findings",
+    );
+    await client.close();
+    restored = f.manager();
+    const reopened = (await restored.get("t"))!;
+    assert.deepEqual(
+      reopened.findings.find((item) => item.id === finding.id),
+      finding,
+    );
+    assert.equal(reopened.fixRequests?.[0].findings[0].id, finding.id);
+  } finally {
+    await restored?.close();
+    await client.close();
+    await f.close();
+  }
+});
+
+test("attached test evidence is stored with the review, labelled as the person's, and never counts as a MemCode check", async () => {
+  const f = await fixture(),
+    client = f.manager({ actor: reviewerActor });
+  let restored: CodeReviewManager | undefined;
+  try {
+    await client.start("t");
+    const run = await f.settled(client);
+    const input = {
+      command: "cargo test -p murmur-capacity",
+      exitCode: 101,
+      revision: "4f2c9e1",
+      log: "test result: FAILED. 11 passed; 1 failed",
+    };
+    for (const [bad, error] of [
+      [{ command: "" }, /command/],
+      [{ exitCode: 1.5 }, /whole number/],
+      [{ revision: " " }, /revision/],
+      [{ log: "x".repeat(20001) }, /20,000/],
+    ] as const)
+      await assert.rejects(
+        client.attachTestEvidence("t", run.id, { ...input, ...bad }),
+        error,
+      );
+    const attached = await client.attachTestEvidence("t", run.id, input);
+    const [evidence, ...more] = attached.attachedEvidence ?? [];
+    assert.deepEqual(more, []);
+    assert.deepEqual(
+      {
+        command: evidence.command,
+        exitCode: evidence.exitCode,
+        revision: evidence.revision,
+        log: evidence.log,
+      },
+      input,
+    );
+    assert.equal(evidence.actor.name, "Test reviewer");
+    assert.deepEqual(attached.checks, run.checks, "MemCode's checks are unchanged");
+    assert.equal(attached.outcome, run.outcome);
+    assert.deepEqual(attached.coverage, run.coverage);
+    assert.match(
+      attached.messages.at(-1)!.text,
+      /^Test evidence attached by Test reviewer\n\n`cargo test -p murmur-capacity` exited with 101 on 4f2c9e1\. It ran outside MemCode; MemCode did not run or verify it\.$/,
+    );
+    await client.close();
+    restored = f.manager();
+    assert.deepEqual(
+      (await restored.get("t"))?.attachedEvidence,
+      attached.attachedEvidence,
+    );
+  } finally {
+    await restored?.close();
+    await client.close();
+    await f.close();
+  }
+});
+
+test("a linked check shows its exact command, exit result and tested revision; an unlinked one says why", async (t) => {
+  await t.test("linked", async () => {
+    const f = await fixture();
+    try {
+      f.task.run.checks!.command = {
+        program: "npm",
+        args: ["test", "--", "--grep", "a b"],
+        cwd: "C:/work",
+      };
+      await f.instance.start("t");
+      const [check] = (await f.settled()).checks;
+      assert.equal(check.state, "passed");
+      assert.equal(check.detail, "4 passed · 0 failed");
+      assert.equal(check.command, 'npm test -- --grep "a b"');
+      assert.equal(check.exitCode, 0);
+      assert.deepEqual(check.revision, { commit: "commit", source: "source-1" });
+      assert.equal(check.linked, true);
+    } finally {
+      await f.close();
+    }
+  });
+  for (const [label, mutate, reason] of [
+    [
+      "moved on",
+      (task: WorkItem) => {
+        task.run.checks!.revision = "old";
+      },
+      "this task's changes moved on after it ran.",
+    ],
+    [
+      "earlier pass",
+      (task: WorkItem) => {
+        task.run.changeRunId = "follow-up";
+      },
+      "it ran for an earlier worker pass, not the one under review.",
+    ],
+    [
+      "timed out",
+      (task: WorkItem) => {
+        task.run.checks!.timedOut = true;
+      },
+      "it timed out before finishing.",
+    ],
+  ] as const)
+    await t.test(label, async () => {
+      const f = await fixture();
+      try {
+        mutate(f.task);
+        await f.instance.start("t");
+        const [check] = (await f.settled()).checks;
+        assert.equal(check.state, "unavailable");
+        assert.equal(check.detail, "A check ran, but " + reason);
+        assert.equal(check.linked, false);
+        assert.equal(check.exitCode, 0);
+        assert.equal(check.revision, undefined, "an unlinked check claims no revision");
+      } finally {
+        await f.close();
+      }
+    });
+  await t.test("none", async () => {
+    const f = await fixture();
+    try {
+      delete f.task.run.checks;
+      await f.instance.start("t");
+      const [check] = (await f.settled()).checks;
+      assert.equal(check.state, "unavailable");
+      assert.match(check.detail!, /^No complete check report/);
+      assert.equal(check.linked, undefined);
+    } finally {
+      await f.close();
+    }
+  });
+});

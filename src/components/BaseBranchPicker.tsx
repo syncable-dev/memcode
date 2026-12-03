@@ -7,9 +7,9 @@ import { Select } from "./Select";
 export const WORKED_OUT = "auto";
 
 /**
- * The branch new goals start from, beside the project's name in the top bar so
- * every view shows it. Opening it says why MemCode picked it, and lets the
- * person pin another branch instead.
+ * The merge target: the branch new goals start from and their pull requests merge
+ * into, beside the project's name in the top bar so every view shows it. Opening it
+ * says why MemCode picked it, and lets the person pin another branch instead.
  */
 export function BaseBranchPicker({
   project,
@@ -26,10 +26,14 @@ export function BaseBranchPicker({
       .setBaseBranch(project.id, value === WORKED_OUT ? null : value)
       .catch((error: Error) => notify(error.message));
   return (
-    <span className="base-branch" title={`New goals branch from ${base.branch}. ${baseReasonText(base)}`}>
+    <span
+      className="base-branch"
+      title={`Goals branch from ${base.branch} and their pull requests merge into it. ${baseReasonText(base)}`}
+    >
       <GitBranch size={12} aria-hidden="true" />
+      <span className="base-branch-label">Merge target ·</span>
       <Select
-        aria-label="Where new goals branch from"
+        aria-label="Merge target: where goals branch from and merge into"
         className="base-branch-picker"
         align="start"
         value={base.chosen ? base.branch : WORKED_OUT}

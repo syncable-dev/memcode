@@ -417,6 +417,14 @@ function runClaudeSession(options: AgentSessionOptions, inspect?: (models: Model
       return;
     }
     if (frame.type === "system") {
+      if (frame.subtype === "api_retry" && Number.isFinite(frame.attempt))
+        emit({
+          type: "retry",
+          attempt: Number(frame.attempt),
+          ...(Number.isFinite(frame.max_retries) ? { max: Number(frame.max_retries) } : {}),
+          ...(Number.isFinite(frame.retry_delay_ms) ? { delayMs: Number(frame.retry_delay_ms) } : {}),
+          ...(typeof frame.error === "string" ? { message: frame.error } : {}),
+        });
       if (frame.subtype === "status" && frame.status === "compacting")
         activity("Compacting the conversation", "working");
       if (

@@ -13,12 +13,25 @@ an unverified graph, an intervening worker edit or an older test report prevents
 ready result. The review never substitutes the goal's combined diff for the task's
 own changes.
 
+A changed file whose patch could not be captured is named at the top of the
+findings as **Patch not captured for _file_: _reason_**, for example a binary file,
+an edit made after the task's last recorded change, or edits that can't be
+separated from another worker's. Only content with NUL bytes counts as binary.
+Text that isn't valid UTF-8 (a file saved in a Windows code page, say) is still
+reviewed: it is read as Windows-1252 and the review notes it.
+
 The detector pass uses Memtrace's product code-review workflow: AST detectors,
 bundled YAML rules, graph-backed cross-module checks and its shared ranking policy.
 Live repository checks add convention and invariant-drift findings. A finding shows
 its detector origin and recorded evidence. An affected caller can be highlighted
 outside the task's edited files when graph evidence links it to the change; that
 does not attribute the caller's source to this worker.
+
+Findings from the same rule are grouped with a count. Each finding shows the
+expression the rule matched, exactly as the engine reported it. A group shows a
+one-line reason only when the engine supplies one: an explicit reason in the
+finding's evidence, or the rule message every finding in the group shares.
+Nothing is filled in otherwise.
 
 The quality summary is the mean native maintainability index of the measured
 changed functions, with the weakest functions available below it. It is not a
@@ -31,8 +44,31 @@ A connected harness can provide a separate read-only reviewer. Its explanation i
 attributed to the actual reported model and kept separate from deterministic
 measurements. Unsupported read-only capabilities are shown as unavailable; normal
 implementation permissions are not reused. Asking a review question does not start
-an implementation worker. Choose **Request fixes** to queue selected findings for
-that task's existing worker. A new pass makes the old review stale.
+an implementation worker. Choose **Send _N_ findings to worker** to queue the
+selected findings for that task's existing worker. The review records each send:
+which worker received which findings, when and from whom. That record carries
+over to the next review. A new pass makes the old review stale.
+
+A reviewer reply can become a finding. **Make it a finding** opens a short form
+filled from the reply (or the part of it you selected) and the first file and line
+it mentions, preferring the task's changed files. You can edit all of it. The
+finding is labelled as added from a written observation, with who added it; it
+can be selected, sent or dismissed like any other. Added findings belong to that
+review run; a fresh review starts again from the detectors.
+
+When a review refreshes, each finding you had selected is matched against the new
+results: same detector and rule in the same file, at the same line or on the same
+matched expression. Matches stay selected, the rest are unselected, and a notice
+lists both. If the new review doesn't finish, nothing is carried over and the
+notice says so.
+
+**Impact & verification** shows the check linked to the reviewed pass: the exact
+command MemCode ran, its exit code, and the commit and source fingerprint it
+tested. A check that ran but doesn't belong to the reviewed source says why, for
+example that the task's changes moved on after it ran. **Attach test evidence**
+saves a run from outside MemCode with the review: command, exit code, tested
+revision and an optional log. It is labelled as attached by that person, never
+counts as a MemCode check and does not change the review outcome.
 
 A complete review can move to **Ready for acceptance**. The developer checks the
 result and explicitly marks Done. Older In review cards move to acceptance without
@@ -56,10 +92,13 @@ agent's own report with local paths made repo-relative, decisions a person made,
 and a test plan. The fleet receipt is folded at the end. **Add a MemCode line**
 adds one line inside it and an `Orchestrated-by:` trailer to the commit.
 
-With the GitHub CLI, the sheet also shows the PR's review and checks. **Merge pull
-request** is available when GitHub would merge it, using the repository's merge
-method; otherwise the sheet says why. Merging closes the goal, moves its reviewed
-tasks to Done and marks open goals that use the same files **Needs update**.
+With the GitHub CLI, the sheet also shows the PR's review and checks. Before you
+merge, it shows three results: a Memtrace review of the whole PR on a clean checkout of
+the pushed commit, a build and test of the PR merged into its target, and GitHub's merge
+status. **Merge PR into dev** (named after the target) waits for GitHub and for those
+checks, using the repository's merge method; otherwise the sheet says why (see
+[Checks before merge](goals.md#checks-before-merge)). Merging closes the goal, moves its
+reviewed tasks to Done and marks open goals that use the same files **Needs update**.
 
 ## Save annotations, then send a follow-up
 

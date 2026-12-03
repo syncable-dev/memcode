@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { loadCardDraft, saveCardDraft } from "../card-drafts";
-import { Check, ChevronDown, Clock3, Pencil, X } from "lucide-react";
+import { Check, ChevronDown, Clock3, Pencil, RotateCcw, X } from "lucide-react";
 import type { Message, WorkItem } from "../shared";
 import type { ReviewComment } from "../review";
 import { reviewLocation } from "../review-labels";
@@ -89,6 +89,16 @@ export function FollowupQueue({
         Object.entries(edits).map(([id, text]) => ({ id, text })),
       );
       setEditing(undefined);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const retry = async (message: Message) => {
+    setBusy(true);
+    try {
+      await window.memcode.retryQueuedFollowup(task.id, message.id);
     } catch (error) {
       notify((error as Error).message);
     } finally {
@@ -314,10 +324,65 @@ export function FollowupQueue({
                 </small>
               )}
               {message.followupState === "paused" && !locked && (
-                <small className="queue-note">
-                  {message.deliveryError ??
-                    "The worker needs attention. Your request is preserved; resolve the issue before continuing."}
-                </small>
+                message.queueFailure ? (
+                  <div className="queue-failure" role="alert">
+                    <strong>{message.queueFailure.summary}</strong>
+                    <p>
+                      Your follow-up and the worker’s edits are kept. Fix the
+                      cause, then try this step again.
+                    </p>
+                    <div className="queue-failure-actions">
+                      <button
+                        className="secondary-button"
+                        disabled={busy}
+                        onClick={() => void retry(message)}
+                      >
+                        <RotateCcw size={12} />
+                        Retry this step
+                      </button>
+                    </div>
+                    <details>
+                      <summary>Details</summary>
+                      <dl>
+                        <dt>Task</dt>
+                        <dd>{message.queueFailure.taskTitle}</dd>
+                        {!!message.queueFailure.prerequisites?.length && (
+                          <>
+                            <dt>After</dt>
+                            <dd>
+                              {message.queueFailure.prerequisites.join(", ")}
+                            </dd>
+                          </>
+                        )}
+                        <dt>Step</dt>
+                        <dd>{message.queueFailure.operation}</dd>
+                        {message.queueFailure.path && (
+                          <>
+                            <dt>Path</dt>
+                            <dd>
+                              <code>{message.queueFailure.path}</code>
+                            </dd>
+                          </>
+                        )}
+                      </dl>
+                      <pre>{message.queueFailure.detail}</pre>
+                    </details>
+                  </div>
+                ) : (
+                  <small className="queue-note">
+                    {message.deliveryError ??
+                      "The worker needs attention. Your request is preserved; resolve the issue before continuing."}
+                    {!message.deliveryError && (
+                      <button
+                        className="text-button"
+                        disabled={busy}
+                        onClick={() => void retry(message)}
+                      >
+                        Retry this step
+                      </button>
+                    )}
+                  </small>
+                )
               )}
             </article>
           );

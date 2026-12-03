@@ -305,6 +305,8 @@ export async function installNativeBridge(): Promise<void> {
       call("review:queue-update", { taskId, messageId, text, commentEdits }),
     cancelQueuedFollowup: (taskId, messageId) =>
       call("review:queue-cancel", { taskId, messageId }),
+    retryQueuedFollowup: (taskId, messageId) =>
+      call("review:queue-retry", { taskId, messageId }),
     storyCommentIdentity: () => call("story-comment:identity"),
     addStoryComment: (taskId, text, parentId) =>
       call("story-comment:add", { taskId, text, parentId }),
@@ -421,6 +423,10 @@ export async function installNativeBridge(): Promise<void> {
       call("code-review:request-fixes", { taskId, runId, findingIds, text }),
     acceptCodeReview: (taskId, runId, reason) =>
       call("code-review:accept", { taskId, runId, reason }),
+    addCodeReviewFinding: (taskId, runId, input) =>
+      call("code-review:add-finding", { taskId, runId, ...input }),
+    attachCodeReviewTestEvidence: (taskId, runId, input) =>
+      call("code-review:attach-evidence", { taskId, runId, ...input }),
     stopWorker: (id) => call("worker:stop", id),
     createEpic: (input) => call("epic:create", input),
     updateEpic: (id, patch) => call("epic:update", { id, patch }),
@@ -445,9 +451,26 @@ export async function installNativeBridge(): Promise<void> {
       call("epic:open-pull-request", { epicId, ...(url ? { url } : {}) }),
     noticeMerges: (projectId) => call("epic:notice-merges", { projectId }),
     mergePullRequest: (epicId) => call("epic:merge-pull-request", { epicId }),
+    mergeChecks: (epicId, rerun) =>
+      call("epic:merge-checks", { epicId, ...(rerun ? { rerun } : {}) }),
+    requestPullRequestFixes: (epicId, fixes) =>
+      call("epic:pull-request-fixes", { epicId, fixes }),
+    setBuildCommand: (projectId, command) =>
+      call("project:set-build-command", { projectId, command }),
     updateGoalFromBase: (epicId) => call("epic:update-from-base", { epicId }),
     resolveGoalUpdate: (epicId) => call("epic:resolve-update", { epicId }),
     undoGoalUpdate: (epicId) => call("epic:undo-update", { epicId }),
+    goalStandings: (projectId, refresh) =>
+      call("epic:standings", { projectId, ...(refresh ? { refresh } : {}) }),
+    checkGoalPullRequests: (projectId, force) =>
+      call("epic:check-pull-requests", { projectId, ...(force ? { force } : {}) }),
+    openMergeCommit: (epicId, number) =>
+      call("epic:open-merge-commit", { epicId, number }),
+    retryGoalCleanup: (epicId) => call("epic:retry-cleanup", { epicId }),
+    goalOverlaps: (projectId, refresh) =>
+      call("epic:overlaps", { projectId, ...(refresh ? { refresh } : {}) }),
+    chooseGoalOverlap: (input) => call("epic:choose-overlap", input),
+    checkMergeOrder: (input) => call("epic:check-merge-order", input),
     placeWork: (projectId, request) =>
       call("goal:place", { projectId, request }),
     planGoal: (input) => call("goal:plan", input),

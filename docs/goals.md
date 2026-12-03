@@ -13,6 +13,9 @@ reads the code and plans it. Nothing changes yet.
 - One small task becomes a quick change.
 - Bigger work becomes a goal with as many tasks as it has parts, up to 20. A task can
   wait for earlier ones; the rest start at once.
+- When tasks that start at once share an interface, each brief ends with a short
+  note: what calls it, its names and shape, and one check that the two fit. A worker
+  whose code says otherwise is told to say so before building a second version.
 - Separate outcomes become separate goals. One outcome is one goal, however large.
 - If an open goal is already changing the same code, the new work joins it.
   MemCode compares the files the plan touches with each open goal's files and
@@ -47,6 +50,40 @@ The goal's card lists its merged pull requests once there is one, what is in pro
 and how many tasks are left. Two open branches that change the same file meet when one
 merges: the other is marked **Needs update**. Fleet coordinates workers on one branch.
 
+The Roadmap's header counts **N open goals · M shipped**, and the sidebar shows the
+open count.
+
+### Where the code is
+
+Each open goal's card answers "can my colleague pull this yet?" without a terminal
+(`src/goal-standing.ts`, `runtime/goal-standing.ts`):
+
+- **This computer**: edits not committed, commits not pushed (all of them when the
+  branch was never pushed), and whether the goal has the latest merge target as this
+  computer last fetched it ("Has the latest main" or "main has 3 newer commits").
+- **GitHub**: **No PR yet**, **PR #3 open**, **PR #3 conflicts with main** or
+  **Merged into main in PR #2**, linking to the pull request.
+- **Next**: one primary action, such as **Bring main into this goal**, **Push the
+  update** or **Merge PR into main**. The last two open the pull request sheet, which
+  lists each step before it runs.
+
+Git is read when the Roadmap opens and when the goal's work moves, never on every
+render. GitHub is asked through your own `gh`, once when the Roadmap opens and only
+about pull requests due a look (an open one not checked for five minutes, a merged one
+whose merge commit isn't known), and again from the card's refresh button. The answers
+are kept in the project's state (`pullRequestChecks`). Anything nobody has looked at yet
+reads **Not checked yet**; MemCode never fills in a pull request number, commit or state
+it wasn't told.
+
+**Needs update** shows only while it is true, and says which kind: **main moved ahead**
+(another goal's merge changed files this goal uses, and this goal doesn't have it yet)
+or **conflicts on GitHub** (GitHub reports that the open pull request conflicts). A goal
+that already has the new code loses the flag.
+
+Shipped goals are listed apart under **Shipped**, with a **Shipped · PR #2** badge
+that opens the pull request, the merge commit GitHub reported, and **View merged
+changes**.
+
 On a shared project every branch is named after the task that begins it, so two computers
 that start the same goal before their boards have met can both push. Starting the same
 *task* on both is the case that is refused: the second push fails.
@@ -72,17 +109,18 @@ work never picks up an old branch.
 You can see and change where goals start (`runtime/branches.ts`,
 `src/components/BaseBranchPicker.tsx`, `src/components/Roadmap.tsx`):
 
-- The **branch beside the project's name** in the top bar, on every view, shows the
-  base. Opening it says which rule chose it, for example "34 of your last 40 merged
-  pull requests went to dev". Pick a branch to always use it (saved as the project's
-  `baseBranch`), or go back to letting MemCode work it out.
+- **Merge target · dev**, beside the project's name in the top bar, on every view,
+  shows the base: where goals branch from and where their pull requests merge. Opening
+  it says which rule chose it, for example "34 of your last 40 merged pull requests went
+  to dev". Pick a branch to always use it (saved as the project's `baseBranch`), or go
+  back to letting MemCode work it out.
 - Each goal card has a branch line. Before a goal's work starts it reads "New
   branch from dev when work starts", and you can pick another branch for that goal
   alone (its own `baseBranch`, which wins over the project's). Once a worker has
   run, it shows the goal's branch. A goal that names a branch no worker here has
   used, such as one copied from another project, offers **Start fresh from dev**:
   its next work gets a new branch from the base. A goal whose work has started
-  keeps its branch; use Update from its base instead.
+  keeps its branch; use **Bring dev into this goal** instead.
 
 The project switcher shows the GitHub repository (owner/name) under the project's
 name, or the folder's name when it has no GitHub remote. Nothing here deletes or
@@ -105,8 +143,18 @@ After a goal's pull request merges, MemCode tidies up that branch's checkout
 4. Only if the import moved what the count said does it remove the checkout with
    `git worktree remove`. The branch stays.
 
-If anything stops it, nothing is removed and the Roadmap's shipped note says why,
-for example when the bundled engine can't import goal history yet.
+Windows refuses to rename a folder while something holds a file in it open, such as a
+virus scanner or a process that is exiting. MemCode tries the move again a few times
+over about a second, then copies the records and removes the original only once the
+copy is whole (`runtime/worker-records.ts`). A copy that fails leaves the records
+where they were.
+
+If anything stops it, nothing is removed and the merge stands. The shipped goal's card
+says **Local cleanup pending** with the reason, **Retry** and **Details** (the raw
+error), for example when the bundled engine can't import goal history yet
+(`cleanupPending` on the goal). A retry runs the step that stopped and those after it:
+it doesn't import the history again once it is in, and keeps the task records and the
+merged status.
 
 ## Tasks in a goal share it
 
@@ -208,17 +256,71 @@ worker's own report with local paths made repo-relative, decisions a person made
 and a test plan. **Add a MemCode line** adds one line to it and an
 `Orchestrated-by:` trailer to the commit.
 
-With the GitHub CLI, the sheet also shows the pull request's reviews and checks.
-**Merge pull request** is available when GitHub would merge it, using the
-repository's merge method; otherwise the sheet says why. Merging moves the branch's
-reviewed tasks to Done, and closes the goal when nothing of it is left.
+With the GitHub CLI, the sheet also shows the pull request's reviews and checks, and
+**Merge PR into dev** (named after the target) merges it with the repository's merge
+method. Merging moves the branch's reviewed tasks to Done, closes the goal when nothing
+of it is left, and records the pull request's number and merge commit on it.
+
+### Checks before merge
+
+Once the pull request is open, the sheet shows three results under **Before you merge**
+(`runtime/pr-checks.ts`, `src/components/PrChecks.tsx`). Each has its own state:
+running, passed, found N, failed, or **Could not run** with the reason and **Retry**.
+The review and the proposed merge run when the pull request opens, after a push from
+the sheet, and when the sheet opens on a head commit they haven't seen. Each records
+the head and base commits it read.
+
+- **Memtrace PR review** reviews the whole pull request, every commit since it left the
+  target, on a clean temporary checkout of the pushed head under MemCode's data folder,
+  removed afterwards. Uncommitted edits in the goal's folder never reach it. MemCode
+  asks the engine's GitHub reviewer (`review_github_pr`) with posting off, so nothing is
+  written to GitHub. When that can't run, for example because the Memtrace GitHub App
+  isn't installed on the repository, MemCode's own review of the diff from where the
+  branch left the target (`merge-base...head`) stands in, and the row says which ran
+  and why (`runtime/pr-review.ts`). Both report findings of medium severity and up.
+  Checks across modules are off in both, because the code graph follows the goal's
+  working folder rather than that exact commit.
+- **Build and tests on the proposed merge** checks out the target's tip in another
+  temporary checkout and runs `git merge --no-commit --no-ff` with the pull request's
+  head, with Git hooks off. Conflicts are named by file. A clean merge is built with the
+  project's **Build and test command**, run without a shell and stopped after 20
+  minutes. The row shows the command, its exit code, how long it took, the two commits
+  it tested and the end of its output (`runtime/pr-git.ts`, `runtime/pr-command.ts`).
+  With no command set, the row says nothing was built and offers the setting.
+- **GitHub merge status** is GitHub's answer: drafts, required reviews, required
+  checks, conflicts and branch rules. Checks GitHub doesn't require are shown but don't
+  block.
+
+The build and test command is a program and its arguments, such as `npm test` or
+`cargo test --workspace`, saved with the project on this computer
+(`buildAndTestCommand`). Shell operators such as `&&` and `|` are refused: put the
+steps in a script, such as `npm run verify`. On Windows, `npm`, `npx`, `pnpm` and
+`yarn` run through Node, as their batch files would.
+
+**Merge PR into dev** stays off, with the reason beside it, while GitHub's required
+reviews or checks are missing, pending or failing, while either check is running, when
+the proposed merge conflicts or its build failed or timed out, and when the pull
+request's head or the target moved since the proposed merge was checked (**Check the
+merge again** runs it again). Findings don't block the merge, and neither does a check
+that couldn't run; its row says why. A merge refused for another reason, such as a goal
+it waits for, says so in the same place.
+
+### Request fixes from the PR review
+
+Tick findings and choose **Request fixes**. Each finding goes to the one task in the
+goal that edited its file, by the task's recorded edits. If no task did, it goes to the
+one task whose scope covers the file. Otherwise you pick the task. Each task
+gets one follow-up through the same queue as **Request fixes** in task review, naming
+the review, the commits it read and each finding, and asking for the fix to be pushed to
+the pull request. A finding already sent says where it went. The next push is reviewed
+again. Findings aren't yet matched against the ones a task's own review showed.
 
 ## Keeping goals current
 
 When a goal merges, MemCode compares the files it changed with each open goal's
 files. Only goals that share files are marked **Needs update**; the open Quick
-changes batch always is, because its base moved. **Update from dev** (named after
-the goal's integration branch) saves the goal's work as a commit, merges the newer
+changes batch always is, because its base moved. **Bring dev into this goal** (named
+after the goal's integration branch) saves the goal's work as a commit, merges the newer
 integration branch and refreshes that goal's code graph, which takes about a minute
 on a mid-size repository. Goals nobody has started are never marked: their branch
 starts from what was merged. Stop affected workers before updating, then run the
@@ -231,8 +333,59 @@ back to what it was before.
 
 ## Nothing happens without a click
 
-Commit, push, pull-request creation, merge and Update from dev happen only from an
-explicit action that lists each step first. MemCode never deploys.
+Commit, push, pull-request creation, merge and Bring dev into this goal happen only
+from an explicit action that lists each step first. On the goal card, **Merge PR into
+dev** opens the pull request sheet, which lists the steps. MemCode never deploys.
+
+## Goals that change the same files
+
+Each goal works on its own branch, so two goals can build the same thing without either
+knowing until they meet at merge. MemCode compares open goals while their work is under
+way (`runtime/goal-overlap.ts`, `src/components/GoalOverlap.tsx`).
+
+- For each pair of open goals it reads the files each goal's branch changed since it met
+  its integration branch, the uncommitted and new files in the goal's own checkout, and
+  the files its running workers declared to Fleet and haven't recorded yet.
+- A file both goals changed is **identical** when both have the same content (or both
+  deleted it), and **differs** otherwise. A file that is only declared so far is **about
+  to change**.
+- It compares when the Roadmap opens, when a worker's run ends, when a pull request
+  changes and when you choose **Check again**, never on a timer. Git runs a few times per
+  goal, and only the shared files are hashed.
+
+An affected goal card says, for example, "Shares 16 files with “Runtime” · 9 identical,
+7 differ", and lists the files. There are three choices:
+
+- **Make this goal depend on the other** adds the other goal's tasks on its branch (the
+  ones that changed the shared files, when that is known) as prerequisites of this goal's
+  tasks that haven't started, checked as described under
+  [prerequisites across goals](#prerequisites-across-goals). This goal's pull request
+  merges after the other's. Running work is not stopped.
+- **The other goal owns the shared code** records that on both cards.
+- **Keep going independently** hides the notice until the shared files, or how they
+  compare, change.
+
+**Change** takes a choice back, including the prerequisites it added.
+
+### Checking the merge order
+
+When both goals have an open pull request, **Check merge order** fetches the base and
+both pull requests' branches, adds a temporary checkout of the base's tip outside the
+project and merges one pull request, then the other. If that conflicts, it tries the
+other order. It reports one of three results: the shared files are identical, Git
+conflicts (naming the files), or a clean Git merge. Hooks don't run, workers keep
+running, and the temporary checkout is removed afterwards. Building and testing the
+merged code is not part of this check; the pull request sheet does that.
+
+### When one of them merges
+
+When one of two overlapping goals merges, the other is marked **Needs update** with the
+shared files, unless it has brought a newer base in since they were last compared. Its
+card says to bring the base in before merging, and **Merge PR into dev** waits until
+it has. **Bring dev into this goal** clears the mark; for real conflicts, **Have a worker resolve it**
+does. Only the merge waits, never the work. The same wait applies to any goal marked
+Needs update with files, and to a goal made to depend on one that hasn't merged yet. A
+merge made on GitHub itself is not held.
 
 ## Prerequisites across goals
 

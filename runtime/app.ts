@@ -91,6 +91,7 @@ import {
 import { GoalUpdates, registerGoalUpdates, stillResolving } from "./goal-updates";
 import { GoalPlacement, registerGoalPlacement } from "./goal-placement";
 import { GoalPlanner, registerGoalPlanner } from "./goal-planner";
+import { GoalOverlaps, registerGoalOverlaps } from "./goal-overlap";
 import { readWorkerChanges as readGoalChanges } from "./changes";
 import { registerConnections } from "./worker-connections";
 import { TeamSyncClient } from "./team/client";
@@ -127,7 +128,8 @@ import {
   isCodeReviewTask,
 } from "../src/code-review-workflow";
 import { epicAnalysisProject } from "./epic-checkout";
-import { retireShippedGoal } from "./shipped-goal";
+import { retireShippedGoal, retryShippedGoalCleanup } from "./shipped-goal";
+import { GoalStandings, registerGoalStandings } from "./goal-standing";
 import { createReadonlyReviewAgent } from "./review-agent";
 import { SpeechManager, registerSpeech } from "./speech";
 import { speechSettingsSchema } from "../src/speech";
@@ -1718,6 +1720,12 @@ export async function createRuntime(
           return result.imported;
         },
       }),
+    dataDir: store.dir,
+    engine,
+    // The same follow-up Request fixes sends from task review.
+    sendFollowup: async (taskId, text) => {
+      await handlers.get("review:send")!.handle({ taskId, text });
+    },
   });
   registerPullRequests(register, pullRequests);
   /** Offline, a start does not wait for GitHub's answer. */
@@ -1793,7 +1801,35 @@ export async function createRuntime(
     },
   });
   registerGoalUpdates(register, goalUpdates);
+  // Where each goal's code is, for the Roadmap, and a shipped branch's tidy-up tried again.
+  registerGoalStandings(
+    register,
+    new GoalStandings({
+      state,
+      changed,
+      noticeMerges: (projectId) =>
+        pullRequests.noticeMerges((goal) => goal.projectId === projectId),
+      openWebPage: (url) => host.call<void>("open_inbox_link", { url }),
+      retryCleanup: (epicId) => {
+        const goal = state().epics.find((item) => item.id === epicId);
+        if (!goal) throw Error("Goal not found.");
+        return retryShippedGoalCleanup(state(), epicId, {
+          dataDir: store.dir,
+          releaseGoalEngine: (_goal, task) =>
+            task.run.analysisProjectId
+              ? engine.releaseEpic(epicAnalysisProject(project(task.projectId), task))
+              : Promise.resolve(),
+          importHistory: async (request) => {
+            const result = await engine.call(project(goal.projectId), "import_goal_history", { ...request });
+            return result.imported;
+          },
+        });
+      },
+    }),
+  );
   workers.turnEnded = (task) => goalUpdates.workerEnded(task);
+  // Open goals that change the same files; it also makes the merge of such a goal wait.
+  registerGoalOverlaps(register, new GoalOverlaps({ state, changed, readChanges: readGoalChanges }), handlers);
   register("retrieval:status", z.undefined(), () => retrieval.status());
   register("retrieval:setup", z.undefined(), () => retrieval.install());
   register(
@@ -1989,6 +2025,39 @@ export async function createRuntime(
     ({ taskId, runId, reason }) => {
       requireReviewLane(taskId);
       return codeReviews.accept(taskId, runId, reason);
+    },
+  );
+  register(
+    "code-review:add-finding",
+    reviewRun
+      .extend({
+        title: z.string().max(240),
+        text: z.string().max(8000),
+        path: z.string().max(1000).optional(),
+        line: z.number().int().positive().optional(),
+        messageId: identifier.optional(),
+      })
+      .strict(),
+    ({ taskId, runId, ...input }) => {
+      requireReviewLane(taskId);
+      refuseRunElsewhere(taskId);
+      return codeReviews.addObservation(taskId, runId, input);
+    },
+  );
+  register(
+    "code-review:attach-evidence",
+    reviewRun
+      .extend({
+        command: z.string().max(2000),
+        exitCode: z.number().int(),
+        revision: z.string().max(200),
+        log: z.string().max(20000).optional(),
+      })
+      .strict(),
+    ({ taskId, runId, ...input }) => {
+      requireReviewLane(taskId);
+      refuseRunElsewhere(taskId);
+      return codeReviews.attachTestEvidence(taskId, runId, input);
     },
   );
   registerPlanningControls(register, state, project, changed);
@@ -2361,6 +2430,7 @@ export async function createRuntime(
       await linear?.stop();
       await workers.close();
       await codeReviews.close();
+      await pullRequests.close();
       await telemetry.close();
       teamIdentity.cancel();
       await repositories.close();
