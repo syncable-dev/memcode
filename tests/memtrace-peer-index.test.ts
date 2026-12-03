@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   completedEpicIndex,
+  primaryGraphNeedsIndex,
+  PublishedGraphBehind,
   verifiedIndexRevision,
   waitForIndexPublication,
   waitForPeerIndex,
@@ -1008,6 +1010,75 @@ test("a fresh peer owner without a repo ID is resolved only from the exact local
     "fixture",
   );
   assert.equal(discoveries, 2);
+});
+
+test("a finished project graph behind its checkout with no engine job stops waiting and asks for catch-up", async () => {
+  const behind = backgroundRevision({
+    publication: { status: "published" },
+    graph_revision: { publication_unchanged_during_call: true },
+    requested_source_matches: true,
+    requested_revision_matches: true,
+    default_branch_matches: true,
+    ambiguous_indexed_files: false,
+    retry_query_group: false,
+    mismatched_files: 1,
+    mismatched_paths: ["Cargo.toml"],
+  });
+  assert.equal(primaryGraphNeedsIndex(behind, project, "fixture"), true);
+  assert.equal(
+    primaryGraphNeedsIndex(behind, { ...project, analysisCurrentSource: true }, "fixture"),
+    false,
+    "goal checkouts keep their own current-source catch-up",
+  );
+  for (const patch of [
+    { mismatched_files: 0 },
+    { publication: { status: "partial" } },
+    { reason: "index_write_in_progress" },
+    { graph_revision: { publication_unchanged_during_call: false } },
+    { source_unchanged_during_observation: false },
+    { worktree: project.path + "-other" },
+  ])
+    assert.equal(primaryGraphNeedsIndex({ ...behind, ...patch }, project, "fixture"), false, JSON.stringify(patch));
+
+  let reads = 0;
+  const idle = {
+    call: async (_p: Project, name: string) => {
+      if (name === "list_jobs")
+        return { jobs: [{ id: "finished", repo_id: "fixture", status: "completed" }] };
+      if (name === "get_query_revision") {
+        reads++;
+        return behind;
+      }
+      throw Error("Unexpected mutation " + name);
+    },
+  };
+  await assert.rejects(
+    waitForPeerIndex(idle, project, skipped, "fixture", () => {}, {
+      ...clock(),
+      publicationMs: 1000,
+      timeoutMs: 1000,
+    }),
+    (error: unknown) =>
+      error instanceof PublishedGraphBehind && /older than 1 file/.test(error.message),
+  );
+  assert.equal(reads, 2, "two stable reads, so a job that just ended is not mistaken for idleness");
+
+  // A startup job that omits its checkout path still counts as busy.
+  const busy = {
+    call: async (_p: Project, name: string) => {
+      if (name === "list_jobs")
+        return { jobs: [{ id: "startup", repo_id: "fixture", status: "running" }] };
+      if (name === "get_query_revision") return behind;
+      throw Error("Unexpected mutation " + name);
+    },
+  };
+  await assert.rejects(
+    waitForPeerIndex(busy, project, skipped, "fixture", () => {}, {
+      ...clock(),
+      publicationMs: 50,
+    }),
+    /startup graph.*not finished verifying/,
+  );
 });
 
 test("matching source counts cannot qualify an unpublished or changed-source background graph", async () => {
