@@ -20,66 +20,77 @@
   gap: 14px;
 }
 
-.readiness {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 12px 14px;
-  background: #fbfdf8;
-}
-.readiness > header {
+.accept-headline {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
-.readiness > header > div {
+.accept-headline > div:first-child {
   display: grid;
   gap: 2px;
   min-width: 0;
 }
-.readiness > header strong {
+.accept-headline strong {
   font-size: 14px;
   font-weight: 600;
 }
-.readiness > header span {
+.accept-headline span {
   color: var(--muted);
   font-size: 12px;
 }
-.readiness-parts {
+.accept-steps {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
 }
-.readiness-part {
+.accept-step {
   display: grid;
-  gap: 4px;
-  font-size: 11px;
-}
-.readiness-part > span {
+  gap: 2px;
+  padding: 8px 6px 9px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
   color: #4b5e52;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
 }
-.readiness-part > i {
-  height: 4px;
-  border-radius: 2px;
-  background: #e4eddd;
+.accept-step > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
 }
-.readiness-part > small {
+.accept-step > small {
+  overflow: hidden;
   color: var(--muted);
   font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.readiness-part.ok > i {
-  background: #18a894;
+.accept-step[aria-selected="true"] {
+  border-bottom-color: var(--mint);
+  color: var(--ink);
+  font-weight: 600;
 }
-.readiness-part.warn > i {
-  background: #d9a238;
+.accept-step[aria-selected="true"] > small {
+  font-weight: 400;
 }
-.readiness-part.bad > i {
-  background: #d0584a;
+.accept-step.ok svg {
+  color: #18a894;
 }
-.readiness-part.running > i {
-  background: linear-gradient(90deg, #6edff5 45%, #e4eddd 45%);
+.accept-step.warn svg,
+.accept-step.warn > small {
+  color: #9a6a12;
+}
+.accept-step.bad svg,
+.accept-step.bad > small {
+  color: #b23b2e;
+}
+.accept-step.none svg {
+  color: #a9b6a6;
 }
 
 .acceptance-base {
@@ -247,8 +258,8 @@
   gap: 8px;
 }
 
-@media (max-width: 860px) {
-  .readiness-parts {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 720px) {
+  .accept-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

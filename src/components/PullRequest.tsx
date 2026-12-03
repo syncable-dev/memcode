@@ -22,8 +22,10 @@ import {
 } from "../pull-request";
 import { isOnBranch, pullRequestOf } from "../goal-work";
 import MessageMarkdown from "./MessageMarkdown";
-import { PrChecksSection, useMergeChecks } from "./PrChecks";
-import { ReadinessStrip, type MergeOrderLine } from "./ReadinessStrip";
+import { ChecksStep, ReviewStep, useMergeChecks } from "./PrChecks";
+import { AcceptHeadline, AcceptStepTabs } from "./AcceptSteps";
+import { acceptSteps, stepToOpen, type AcceptStepId } from "../accept-steps";
+import type { MergeOrderLine } from "../review-queue";
 import { Spinner } from "./UI";
 
 interface Drafts {
@@ -40,35 +42,47 @@ export function PullRequestPanel({
   epic,
   notify,
   mergeOrder,
-  children,
+  ships,
+  order,
+  openTask,
 }: {
   epic: Epic;
   notify: (message: string) => void;
   /** Where this pull request stands among the others that change the same files. */
   mergeOrder?: MergeOrderLine;
-  /** Shown right after the checks, before the pull request's text. */
-  children?: ReactNode;
-}) {
+} & Slots) {
   return (
     <div className="review-pr">
-      <PullRequestContent key={epic.id} epic={epic} notify={notify} mergeOrder={mergeOrder}>
-        {children}
-      </PullRequestContent>
+      <PullRequestContent
+        key={epic.id}
+        epic={epic}
+        notify={notify}
+        mergeOrder={mergeOrder}
+        ships={ships}
+        order={order}
+        openTask={openTask}
+      />
     </div>
   );
+}
+
+/** What the drawer puts into the steps: the tasks that ship, and the goals in the way. */
+interface Slots {
+  ships?: ReactNode;
+  order?: ReactNode;
+  openTask?: (taskId: string) => void;
 }
 
 function PullRequestContent({
   epic,
   notify,
   mergeOrder,
-  children,
+  ...slots
 }: {
   epic: Epic;
   notify: (message: string) => void;
   mergeOrder?: MergeOrderLine;
-  children?: ReactNode;
-}) {
+} & Slots) {
   const { plan, error, reload } = usePullRequestPlan(epic.id);
   const [result, setResult] = useState<PullRequestResult>();
   const [merged, setMerged] = useState<MergeResult>();
@@ -105,9 +119,8 @@ function PullRequestContent({
       onCreated={setResult}
       onMerged={setMerged}
       mergeOrder={mergeOrder}
-    >
-      {children}
-    </PullRequestForm>
+      {...slots}
+    />
   );
 }
 
@@ -119,7 +132,9 @@ function PullRequestForm({
   onCreated,
   onMerged,
   mergeOrder,
-  children,
+  ships,
+  order,
+  openTask,
 }: {
   plan: PullRequestPlan;
   projectId: string;
@@ -128,8 +143,7 @@ function PullRequestForm({
   onCreated: (result: PullRequestResult) => void;
   onMerged: (result: MergeResult) => void;
   mergeOrder?: MergeOrderLine;
-  children?: ReactNode;
-}) {
+} & Slots) {
   const [drafts, setDrafts] = useState<Drafts>(() => draftsFrom(plan));
   const [busy, setBusy] = useState(false);
   const [shipUnfinished, setShipUnfinished] = useState(false);
@@ -300,124 +314,160 @@ function PullRequestForm({
       </label>
     </>
   );
+  const ready = open && !pendingChanges && !checksLoading && gate.allowed;
+  const reason = !plan.existing
+    ? plan.blocker
+    : pendingChanges
+      ? `${changeSummary(plan)}. Push the update so it can be checked.`
+      : checksLoading
+        ? undefined
+        : mergeReason;
+  const steps = acceptSteps({
+    hasPullRequest: !!plan.existing,
+    tasks: readiness.total,
+    pending: plan.existing && pendingChanges ? changeSummary(plan) : undefined,
+    blocker: plan.blocker,
+    status: plan.status,
+    review: checking ? checks.review : undefined,
+    proposedMerge: checking ? checks.proposedMerge : undefined,
+    mergeOrder,
+    ready,
+  });
+  // Until the person picks a step, the drawer follows the one that needs someone.
+  const [picked, setPicked] = useState<AcceptStepId>();
+  const step = picked ?? stepToOpen(steps);
+  const refresh = () => {
+    setMergeError(undefined);
+    reload();
+    checks.run();
+  };
+  const notOpenYet = (
+    <p className="pr-notice">This runs once the pull request is open.</p>
+  );
   return (
-    <>
-      <div className="modal-body pr-sheet pr-page">
-        <ReadinessStrip
-          plan={plan}
-          checks={checking ? checks : undefined}
-          ready={open && !pendingChanges && !checksLoading && gate.allowed}
-          reason={
-            !plan.existing
-              ? plan.blocker
-              : pendingChanges
-                ? `${changeSummary(plan)}. Push the update so it can be checked.`
-                : checksLoading
-                  ? undefined
-                  : mergeReason
-          }
-          mergeOrder={mergeOrder}
-          actions={actions}
-        />
-        <div className="pr-route">
-          <GitBranch size={13} />
-          <code>{plan.branch}</code>
-          <ArrowRight size={12} />
-          <code>{plan.base}</code>
-          <span>{changeSummary(plan)}</span>
-          {plan.existing?.url && (
-            <button
-              className="pr-link"
-              onClick={() =>
-                void window.memcode
-                  .openPullRequest(plan.epicId)
-                  .catch((failure: Error) => notify(failure.message))
-              }
-            >
-              Open on GitHub
-              <ArrowUpRight size={11} />
-            </button>
+    <div className="modal-body pr-sheet pr-page">
+      <AcceptHeadline title={headline(plan, ready, reason)} reason={ready ? undefined : reason} actions={actions} />
+      <AcceptStepTabs steps={steps} current={step} select={setPicked} />
+      {step === "ships" && (
+        <>
+          <div className="pr-route">
+            <GitBranch size={13} />
+            <code>{plan.branch}</code>
+            <ArrowRight size={12} />
+            <code>{plan.base}</code>
+            <span>{changeSummary(plan)}</span>
+            {plan.existing?.url && (
+              <button
+                className="pr-link"
+                onClick={() =>
+                  void window.memcode
+                    .openPullRequest(plan.epicId)
+                    .catch((failure: Error) => notify(failure.message))
+                }
+              >
+                Open on GitHub
+                <ArrowUpRight size={11} />
+              </button>
+            )}
+          </div>
+          {plan.blocker && !plan.existing ? (
+            <p className="pr-blocker">{plan.blocker}</p>
+          ) : (
+            readiness.ready + readiness.unfinished < readiness.total && (
+              <p className="pr-notice">
+                {readiness.ready} of {readiness.total} tasks are in review. You can open
+                the pull request now and push the rest later.
+              </p>
+            )
           )}
-        </div>
-        {checking ? (
-          <PrChecksSection
+          {ships}
+          {plan.unfinished.length > 0 && (
+            <label className="pr-unfinished checkbox-label">
+              <input
+                id="pr-ship-unfinished"
+                type="checkbox"
+                checked={shipUnfinished}
+                onChange={(event) => setShipUnfinished(event.target.checked)}
+              />
+              <span>
+                Ship what{" "}
+                {plan.unfinished.length === 1
+                  ? "this task"
+                  : `these ${plan.unfinished.length} tasks`}{" "}
+                left unfinished
+                {plan.unfinished.map((task) => (
+                  <small key={task.identifier}>
+                    {task.identifier} · {task.title}. {unfinishedBecause[task.state]}
+                  </small>
+                ))}
+              </span>
+            </label>
+          )}
+          {readiness.waiting > 0 && (
+            <p className="pr-waiting">
+              {readiness.waiting === 1
+                ? "The goal's other task stays in the goal."
+                : `The goal's other ${readiness.waiting} tasks stay in the goal.`}
+            </p>
+          )}
+          {plan.notice && <p className="pr-notice">{plan.notice}</p>}
+        </>
+      )}
+      {step === "review" &&
+        (checking ? (
+          <ReviewStep
             checks={checks}
             epicId={plan.epicId}
-            projectId={projectId}
             base={plan.base}
-            status={plan.status}
-            refresh={() => {
-              setMergeError(undefined);
-              reload();
-              checks.run();
-            }}
             notify={notify}
+            openTask={openTask}
           />
         ) : (
-          plan.status && <GitHubStatus status={plan.status} />
-        )}
-        {plan.blocker && !plan.existing ? (
-          <p className="pr-blocker">{plan.blocker}</p>
-        ) : (
-          readiness.ready + readiness.unfinished < readiness.total && (
-            <p className="pr-notice">
-              {readiness.ready} of {readiness.total} tasks are in review.
-              You can open the pull request now and push the rest later.
-            </p>
-          )
-        )}
-        {plan.unfinished.length > 0 && (
-          <label className="pr-unfinished checkbox-label">
-            <input
-              id="pr-ship-unfinished"
-              type="checkbox"
-              checked={shipUnfinished}
-              onChange={(event) => setShipUnfinished(event.target.checked)}
+          notOpenYet
+        ))}
+      {step === "checks" && (
+        <>
+          {checking ? (
+            <ChecksStep
+              checks={checks}
+              projectId={projectId}
+              base={plan.base}
+              status={plan.status}
+              refresh={refresh}
+              notify={notify}
             />
-            <span>
-              Ship what{" "}
-              {plan.unfinished.length === 1
-                ? "this task"
-                : `these ${plan.unfinished.length} tasks`}{" "}
-              left unfinished
-              {plan.unfinished.map((task) => (
-                <small key={task.identifier}>
-                  {task.identifier} · {task.title}. {unfinishedBecause[task.state]}
-                </small>
-              ))}
-            </span>
-          </label>
-        )}
-        {readiness.waiting > 0 && (
-          <p className="pr-waiting">
-            {readiness.waiting === 1
-              ? "The goal's other task stays in the goal."
-              : `The goal's other ${readiness.waiting} tasks stay in the goal.`}
-          </p>
-        )}
-        {plan.notice && <p className="pr-notice">{plan.notice}</p>}
-        {children}
-        {plan.existing ? (
-          <details className="pr-text-fold">
-            <summary>Pull request text</summary>
-            {fields}
-          </details>
-        ) : (
-          fields
-        )}
-        {plan.steps.length > 0 && (
-          <div className="pr-steps">
-            <strong>When you click {plan.existing ? "Update" : "Create"}</strong>
-            <ol>
-              {plan.steps.map((step) => (
-                <li key={step}>{step}</li>
-              ))}
-            </ol>
-          </div>
-        )}
-      </div>
-    </>
+          ) : plan.status ? (
+            <GitHubStatus status={plan.status} />
+          ) : (
+            notOpenYet
+          )}
+          {order}
+        </>
+      )}
+      {step === "merge" && (
+        <>
+          {fields}
+          {plan.steps.length > 0 && (
+            <div className="pr-steps">
+              <strong>When you click {plan.existing ? "Update" : "Create"}</strong>
+              <ol>
+                {plan.steps.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
+}
+
+function headline(plan: PullRequestPlan, ready: boolean, reason?: string): string {
+  if (!plan.existing)
+    return plan.blocker ? "Not ready for a pull request" : "Ready for a pull request";
+  if (ready) return "Ready to merge";
+  return reason ? "Not ready to merge yet" : "Checking the pull request";
 }
 
 /** Preview first, like GitHub: people judge the PR by how it will read. */

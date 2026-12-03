@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowRight,
   CircleCheck,
   CircleDashed,
   CircleExclamationPoint,
@@ -10,6 +9,9 @@ import {
 import { currentPullRequest } from "../goal-work";
 import {
   buildTimeoutMinutes,
+  fixCandidate,
+  fixStanding,
+  fixTarget,
   formatCommand,
   gitHubRow,
   parseCommandLine,
@@ -17,12 +19,12 @@ import {
   proposedMergeRow,
   reviewRow,
   shortSha,
+  type FixCandidate,
   type PrCheckKind,
   type PrCheckRow,
   type PrChecksView,
   type PrFinding,
   type PrReviewResult,
-  type PrTaskOption,
   type ProposedMergeResult,
   type PullRequestStatus,
 } from "../pull-request";
@@ -36,6 +38,8 @@ export interface MergeChecks {
   review?: PrReviewResult;
   proposedMerge?: ProposedMergeResult;
   command?: string[];
+  /** The goal's tasks, as a finding can be sent to them. */
+  tasks: FixCandidate[];
   loading: boolean;
   run: (rerun?: PrCheckKind) => void;
 }
@@ -49,7 +53,7 @@ export function useMergeChecks(
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [live, setLive] =
-    useState<Pick<MergeChecks, "review" | "proposedMerge" | "command">>();
+    useState<Pick<MergeChecks, "review" | "proposedMerge" | "command" | "tasks">>();
   const latest = useRef(0);
   const run = useCallback(
     (rerun?: PrCheckKind) => {
@@ -85,6 +89,9 @@ export function useMergeChecks(
           review: record?.review,
           proposedMerge: record?.proposedMerge,
           command: project?.buildAndTestCommand,
+          tasks: state.tasks
+            .filter((task) => task.epicId === epicId && !task.example)
+            .map(fixCandidate),
         });
       }),
     [epicId],
@@ -97,13 +104,61 @@ export function useMergeChecks(
     review: live ? live.review : view?.review,
     proposedMerge: live ? live.proposedMerge : view?.proposedMerge,
     command: live ? live.command : view?.command,
+    tasks: live?.tasks ?? view?.tasks ?? [],
   };
 }
 
-/** Memtrace's whole-PR review, the build of the proposed merge, and GitHub's status. */
-export function PrChecksSection({
+function StaleNotice({ checks }: { checks: MergeChecks }) {
+  const problem = checks.error ?? checks.view?.error;
+  if (!problem || !(checks.review || checks.proposedMerge)) return null;
+  return (
+    <p className="pr-notice">
+      Couldn't read the pull request's latest commits: {problem} The results below may
+      be older.
+    </p>
+  );
+}
+
+/** The Code review step: Memtrace's review of the whole pull request, and its findings. */
+export function ReviewStep({
   checks,
   epicId,
+  base,
+  notify,
+  openTask,
+}: {
+  checks: MergeChecks;
+  epicId: string;
+  base: string;
+  notify: (message: string) => void;
+  openTask?: (taskId: string) => void;
+}) {
+  const problem = checks.error ?? checks.view?.error;
+  return (
+    <section className="pr-checks" aria-label="Code review of the whole pull request">
+      <StaleNotice checks={checks} />
+      <CheckRow
+        title="Memtrace PR review"
+        row={reviewRow(checks.review, problem)}
+        busy={checks.loading}
+        onRun={() => checks.run("review")}
+      >
+        <ReviewDetails
+          review={checks.review}
+          base={base}
+          tasks={checks.tasks}
+          epicId={epicId}
+          notify={notify}
+          openTask={openTask}
+        />
+      </CheckRow>
+    </section>
+  );
+}
+
+/** The Checks step: the build of the proposed merge, and what GitHub still needs. */
+export function ChecksStep({
+  checks,
   projectId,
   base,
   status,
@@ -111,50 +166,21 @@ export function PrChecksSection({
   notify,
 }: {
   checks: MergeChecks;
-  epicId: string;
   projectId: string;
   base: string;
   status?: PullRequestStatus;
   refresh: () => void;
   notify: (message: string) => void;
 }) {
-  const { view, review, proposedMerge: built } = checks;
-  const problem = checks.error ?? view?.error;
-  const busy = checks.loading;
+  const built = checks.proposedMerge;
+  const problem = checks.error ?? checks.view?.error;
   return (
     <section className="pr-checks" aria-label="Checks before merge">
-      <header>
-        <strong>Before you merge</strong>
-        {view?.headSha && view.targetSha && (
-          <span>
-            PR {shortSha(view.headSha)} · {base} {shortSha(view.targetSha)}
-          </span>
-        )}
-      </header>
-      {problem && (review || built) && (
-        <p className="pr-notice">
-          Couldn't read the pull request's latest commits: {problem} The results
-          below may be older.
-        </p>
-      )}
-      <CheckRow
-        title="Memtrace PR review"
-        row={reviewRow(review, problem)}
-        busy={busy}
-        onRun={() => checks.run("review")}
-      >
-        <ReviewDetails
-          review={review}
-          base={base}
-          tasks={view?.tasks ?? []}
-          epicId={epicId}
-          notify={notify}
-        />
-      </CheckRow>
+      <StaleNotice checks={checks} />
       <CheckRow
         title="Build and tests on the proposed merge"
         row={proposedMergeRow(built, base, problem)}
-        busy={busy}
+        busy={checks.loading}
         onRun={() => checks.run("merge")}
       >
         <MergeDetails built={built} base={base} />
@@ -169,7 +195,7 @@ export function PrChecksSection({
       <CheckRow
         title="GitHub merge status"
         row={gitHubRow(status)}
-        busy={busy}
+        busy={checks.loading}
         runLabel="Refresh"
         onRun={refresh}
       >
@@ -256,47 +282,42 @@ function ReviewDetails({
   tasks,
   epicId,
   notify,
+  openTask,
 }: {
   review?: PrReviewResult;
   base: string;
-  tasks: PrTaskOption[];
+  tasks: FixCandidate[];
   epicId: string;
   notify: (message: string) => void;
+  openTask?: (taskId: string) => void;
 }) {
-  /** Selected findings, each with the task it goes to ("" until one is picked). */
-  const [chosen, setChosen] = useState<Record<string, string>>({});
-  const [sending, setSending] = useState(false);
-  const findings = review?.state === "found" ? review.findings : [];
-  useEffect(() => {
-    // A new review has new findings; a selection only stands for the ones still there.
-    setChosen((current) =>
-      Object.fromEntries(
-        Object.entries(current).filter(([id]) => findings.some((item) => item.id === id)),
-      ),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [review?.finishedAt]);
+  /** The task a finding goes to when the person picked another than the suggested one. */
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState<string>();
   if (!review || review.state === "running" || review.state === "unavailable")
     return null;
-  const name = (taskId: string) =>
-    tasks.find((task) => task.id === taskId)?.identifier ?? "a task";
-  const selected = Object.entries(chosen);
-  const ready = selected.length > 0 && selected.every(([, taskId]) => !!taskId);
-  const send = async () => {
-    setSending(true);
+  const findings = review.state === "found" ? review.findings : [];
+  const targetOf = (finding: PrFinding) =>
+    tasks.find((task) => task.id === picked[finding.id]) ?? fixTarget(finding, tasks);
+  const open = findings.filter((finding) => !review.fixes?.[finding.id]);
+  const fixableHere = open.filter((finding) => {
+    const target = targetOf(finding);
+    return target && !target.elsewhere;
+  });
+  const send = async (which: PrFinding[], key: string) => {
+    setSending(key);
     try {
       const result = await window.memcode.requestPullRequestFixes(
         epicId,
-        selected.map(([findingId, taskId]) => ({ findingId, taskId })),
+        which.map((finding) => ({ findingId: finding.id, taskId: targetOf(finding)!.id })),
       );
-      setChosen({});
       notify(
-        `Sent to ${result.sent.map((item) => item.identifier).join(" and ")}. The next push to the pull request is reviewed again.`,
+        `${result.sent.map((item) => item.identifier).join(" and ")} ${result.sent.length === 1 ? "is" : "are"} on it. The fix is reviewed again once it is pushed.`,
       );
     } catch (failure) {
       notify((failure as Error).message);
     }
-    setSending(false);
+    setSending(undefined);
   };
   return (
     <>
@@ -311,89 +332,83 @@ function ReviewDetails({
       ))}
       {findings.length > 0 && (
         <>
+          <div className="pr-findings-actions">
+            <span>
+              {open.length
+                ? `${plural(open.length, "finding")} to decide. A fix runs in the task's own worker.`
+                : "Every finding is with a worker."}
+            </span>
+            {fixableHere.length > 1 && (
+              <button
+                className="button secondary small"
+                disabled={!!sending}
+                onClick={() => void send(fixableHere, "all")}
+              >
+                {sending === "all" && <Spinner size={11} />}
+                Fix all {fixableHere.length} here
+              </button>
+            )}
+          </div>
           <ul className="pr-findings">
             {findings.map((finding) => (
               <FindingItem
                 key={finding.id}
                 finding={finding}
                 tasks={tasks}
-                selected={finding.id in chosen}
-                taskId={chosen[finding.id] ?? ""}
-                sentTo={review.fixes?.[finding.id] && name(review.fixes[finding.id].taskId)}
-                onSelect={(on) =>
-                  setChosen((current) => {
-                    const next = { ...current };
-                    if (on)
-                      next[finding.id] =
-                        finding.owners?.length === 1 ? finding.owners[0] : "";
-                    else delete next[finding.id];
-                    return next;
-                  })
+                target={targetOf(finding)}
+                fix={review.fixes?.[finding.id]}
+                busy={sending === finding.id}
+                disabled={!!sending}
+                onFix={() => void send([finding], finding.id)}
+                onPick={(taskId) =>
+                  setPicked((current) => ({ ...current, [finding.id]: taskId }))
                 }
-                onTask={(taskId) =>
-                  setChosen((current) => ({ ...current, [finding.id]: taskId }))
-                }
+                openTask={openTask}
               />
             ))}
           </ul>
-          <div className="pr-findings-actions">
-            <span>
-              {selected.length
-                ? ready
-                  ? "Each goes to its task's worker as a follow-up."
-                  : "Choose a task for each selected finding."
-                : "Select findings to send them back to the task that owns the code."}
-            </span>
-            <button
-              className="button secondary small"
-              disabled={!ready || sending}
-              onClick={() => void send()}
-            >
-              {sending && <Spinner size={11} />}
-              Request fixes
-              {selected.length ? ` · ${plural(selected.length, "finding")}` : ""}
-              <ArrowRight size={12} />
-            </button>
-          </div>
         </>
       )}
     </>
   );
 }
 
+const fixWords = {
+  fixing: (name: string) => `${name}'s worker is fixing it`,
+  fixed: (name: string) => `Fixed by ${name}. Push the update to check it`,
+  sent: (name: string) => `Sent to ${name}. Waiting for its worker`,
+};
+
 function FindingItem({
   finding,
   tasks,
-  selected,
-  taskId,
-  sentTo,
-  onSelect,
-  onTask,
+  target,
+  fix,
+  busy,
+  disabled,
+  onFix,
+  onPick,
+  openTask,
 }: {
   finding: PrFinding;
-  tasks: PrTaskOption[];
-  selected: boolean;
-  taskId: string;
-  sentTo?: string;
-  onSelect: (selected: boolean) => void;
-  onTask: (taskId: string) => void;
+  tasks: FixCandidate[];
+  /** The task whose worker would fix it. */
+  target?: FixCandidate;
+  /** Set once it was sent to a worker. */
+  fix?: { taskId: string; at: string };
+  busy: boolean;
+  disabled: boolean;
+  onFix: () => void;
+  onPick: (taskId: string) => void;
+  openTask?: (taskId: string) => void;
 }) {
-  const owners = finding.owners ?? [];
-  const options = [
-    ...tasks.filter((task) => owners.includes(task.id)),
-    ...tasks.filter((task) => !owners.includes(task.id)),
-  ];
   const where = finding.path
     ? `${finding.path}${finding.line ? `:${finding.line}` : ""}`
     : "The whole pull request";
+  const fixer = fix && tasks.find((task) => task.id === fix.taskId);
+  const standing = fix && fixStanding(fix, fixer);
   return (
-    <li className="pr-finding">
-      <input
-        type="checkbox"
-        aria-label={`Select ${finding.title}`}
-        checked={selected}
-        onChange={(event) => onSelect(event.target.checked)}
-      />
+    <li className={"pr-finding" + (fix ? " sent" : "")}>
       <div>
         <strong>
           <span className={"pr-severity " + finding.severity}>{finding.severity}</span>
@@ -404,26 +419,49 @@ function FindingItem({
         </small>
         <small>{finding.explanation}</small>
         {finding.recommendation && <small>{finding.recommendation}</small>}
-        {sentTo && <small>Sent to {sentTo}.</small>}
-        {selected && (
-          <label className="pr-finding-route">
-            {owners.length === 1
-              ? "Goes to"
-              : owners.length > 1
-                ? `${plural(owners.length, "task")} changed this file. Send it to`
-                : "No task of this goal changed this file. Send it to"}
-            <select
-              value={taskId}
-              onChange={(event) => onTask(event.target.value)}
+      </div>
+      <div className="pr-finding-fix">
+        {fix && standing ? (
+          <button
+            className={"pr-fix-standing " + standing}
+            disabled={!openTask}
+            title="Open the task"
+            onClick={() => openTask?.(fix.taskId)}
+          >
+            {standing === "fixing" && <Spinner size={11} />}
+            {fixWords[standing](fixer?.identifier ?? "a task")}
+          </button>
+        ) : target ? (
+          <>
+            <button
+              className="button secondary small"
+              disabled={disabled}
+              title={
+                target.elsewhere
+                  ? `Its code is on ${target.elsewhere}'s computer. The request waits for them to allow it.`
+                  : `Sends it to ${target.identifier}'s worker, which starts on it now.`
+              }
+              onClick={onFix}
             >
-              {!taskId && <option value="">Choose a task</option>}
-              {options.map((task) => (
-                <option key={task.id} value={task.id}>
-                  {task.identifier} · {task.title}
-                </option>
-              ))}
-            </select>
-          </label>
+              {busy && <Spinner size={11} />}
+              {target.elsewhere ? `Ask ${target.elsewhere}` : "Fix now"}
+            </button>
+            <label className="pr-finding-route">
+              <select
+                aria-label={`Worker that fixes ${finding.title}`}
+                value={target.id}
+                onChange={(event) => onPick(event.target.value)}
+              >
+                {tasks.map((task) => (
+                  <option key={task.id} value={task.id}>
+                    {task.identifier} · {task.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        ) : (
+          <small>No worker has worked on this goal here yet.</small>
         )}
       </div>
     </li>

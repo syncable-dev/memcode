@@ -76,18 +76,24 @@ Grouped by status, the **Ready for acceptance** lane is the merge queue
   (`src/components/AcceptanceDrawer.tsx`). The same drawer opens from the goal's status on
   the Roadmap and from the pull request banner on a task.
 
-The drawer starts with one summary: a headline, the next action (**Create pull
-request**, **Push updates** or **Accept and merge into main**) and three parts:
+The drawer has a headline with the next action (**Create pull request**, **Push
+updates** or **Accept and merge into main**) and four steps, left to right like the
+lanes (`src/accept-steps.ts`, `src/components/AcceptSteps.tsx`). Each step says in a few
+words how it stands, and the drawer opens on the first one that needs someone:
 
-- **Checks**: the build of the proposed merge and GitHub's checks.
-- **Code review**: Memtrace's review of the whole pull request.
-- **Merge order**: whether this pull request goes first, goes after another goal, or
-  shares files with one nobody has decided about.
+1. **What ships**: every task in the pull request with its own code review result and
+   changes. **Send back** on a task sends your note to its worker and moves the card
+   back to **In progress**.
+2. **Code review**: Memtrace's review of the whole pull request. **Fix now** on a finding
+   sends it to the worker of the task that changed the file (the one that finished last
+   when several did, and the task that worked last on this computer when none did; you
+   can pick another). The finding then says whose worker is fixing it, and that it is
+   fixed once that worker has finished. A task whose worker is someone else's reads
+   **Ask _name_** instead: the request waits for them to allow it.
+3. **Checks**: the build of the proposed merge, GitHub's checks and approvals, and the
+   goals that change the same files, with the choices for them.
+4. **Merge**: the pull request's title and description, and the steps the button takes.
 
-Below the summary come the checks before merge with their findings, then **Ships with
-it**: every task in the pull request with its own code review result and changes.
-**Send back** on a task sends your note to its worker and moves the card back to **In
-progress**. Last come the goals that change the same files, with the choices for them.
 Accepting merges the pull request, and its cards move to **Done** together.
 
 Solo, you accept your own work once the whole-PR review has run. In a team, GitHub's
@@ -327,15 +333,21 @@ merge again** runs it again). Findings don't block the merge, and neither does a
 that couldn't run; its row says why. A merge refused for another reason, such as a goal
 it waits for, says so in the same place.
 
-### Request fixes from the PR review
+### Fix a finding from the PR review
 
-Tick findings and choose **Request fixes**. Each finding goes to the one task in the
-goal that edited its file, by the task's recorded edits. If no task did, it goes to the
-one task whose scope covers the file. Otherwise you pick the task. Each task
-gets one follow-up through the same queue as **Request fixes** in task review, naming
-the review, the commits it read and each finding, and asking for the fix to be pushed to
-the pull request. A finding already sent says where it went. The next push is reviewed
-again. Findings aren't yet matched against the ones a task's own review showed.
+**Fix now** on a finding sends it to a worker (`fixTarget` in `src/pull-request.ts`): the
+one task in the goal that edited its file, by the task's recorded edits, or the one
+task whose scope covers it. When several tasks qualify, the one whose worker finished
+last gets it; when none does, the task that worked last on this computer. A worker here
+is preferred to someone else's, and you can pick another task beside the button. **Fix
+all N here** sends every open finding that has a worker on this computer.
+
+Each task gets one follow-up through the same queue as **Request fixes** in task
+review, naming the review, the commits it read and each finding, and asking for the fix
+to be pushed to the pull request. A finding that was sent says how it stands: whose
+worker is fixing it, that it is fixed and waits for the push, or that it waits for its
+worker. The next push is reviewed again. Findings aren't yet matched against the ones a
+task's own review showed.
 
 ## Keeping goals current
 

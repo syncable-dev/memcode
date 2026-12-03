@@ -208,7 +208,7 @@ export const guideArticles: GuideArticle[] = [
       "With the GitHub CLI installed, MemCode creates the pull request and shows its reviews and checks. Without the CLI, GitHub opens in your browser with the title and description filled in.",
       "Once the pull request is open, MemCode checks it before you accept it, each with its own result: Memtrace reviews the whole pull request, MemCode builds and tests it merged into its target, and GitHub says what it still needs. Each push is checked again.",
       "Set the project’s build and test command under Before you merge, such as npm test. It runs on a clean copy of the merge, without a shell, for up to 20 minutes. Without one, MemCode only checks that the merge is clean.",
-      "Tick the review’s findings and choose Request fixes. Each goes to the task that changed its file, or you pick the task.",
+      "Accepting a goal has four steps: What ships, Code review, Checks and Merge. It opens on the first one that needs you. In Code review, Fix now on a finding sends it to the worker of the task that changed the file, and the finding says when it is fixed.",
       "Accept and merge into dev waits for GitHub’s required checks and reviews, and for checks still running. It stays off when the proposed merge conflicts or its build fails, and when dev moved since it was checked: choose Check the merge again. Findings don’t block the merge.",
       "A goal can ship as many pull requests as it needs. View tasks on its Roadmap card lists the ones that merged and how many tasks are left.",
       "Merge here or on GitHub. MemCode notices when you come back, and finishes the tasks that were in it. Newer work ships in the next one.",

@@ -261,7 +261,61 @@ export interface PrChecksView {
   /** The project's build and test command. */
   command?: string[];
   /** The goal's tasks a finding can be sent to. */
-  tasks: PrTaskOption[];
+  tasks: FixCandidate[];
+}
+
+/** What the Code review step knows of a goal's task when a finding is to be fixed. */
+export interface FixCandidate extends PrTaskOption {
+  /** When its worker last finished. */
+  finishedAt?: string;
+  /** Its worker is running now. */
+  active?: boolean;
+  /** Its worker is someone else's: who to ask. */
+  elsewhere?: string;
+}
+
+/** A goal's task, as a finding can be sent to it. */
+export function fixCandidate(task: WorkItem): FixCandidate {
+  return {
+    id: task.id,
+    identifier: task.identifier,
+    title: task.title,
+    ...(task.run.finishedAt ? { finishedAt: task.run.finishedAt } : {}),
+    ...(isActive(task) ? { active: true } : {}),
+    ...(task.sharedSession && !task.sharedRunIsYours
+      ? { elsewhere: task.sharedSession.owner.name || "a teammate" }
+      : {}),
+  };
+}
+
+const lastToFinish = (tasks: FixCandidate[]): FixCandidate | undefined =>
+  tasks
+    .filter((task) => task.finishedAt)
+    .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))[0];
+
+/**
+ * The task whose worker fixes a finding. The one that changed its file; with several, the
+ * one that finished last; with none, the task that worked last on this computer. A worker
+ * here is preferred to someone else's, which can only be asked.
+ */
+export function fixTarget(
+  finding: Pick<PrFinding, "owners">,
+  tasks: FixCandidate[],
+): FixCandidate | undefined {
+  const owners = tasks.filter((task) => finding.owners?.includes(task.id));
+  if (owners.length === 1) return owners[0];
+  const pool = owners.length ? owners : tasks;
+  const here = pool.filter((task) => !task.elsewhere);
+  return lastToFinish(here) ?? (owners.length ? lastToFinish(pool) ?? owners[0] : undefined);
+}
+
+/** How a finding sent to a worker stands: its worker is on it, has finished since, or hasn't started. */
+export function fixStanding(
+  fix: { taskId: string; at: string },
+  task: FixCandidate | undefined,
+): "fixing" | "fixed" | "sent" {
+  if (task?.active) return "fixing";
+  return task?.finishedAt && task.finishedAt > fix.at ? "fixed" : "sent";
 }
 
 export interface PrFix {

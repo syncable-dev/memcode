@@ -1,0 +1,107 @@
+# ADR-0002: One branch and one pull request per goal, published at every hand-off
+
+- Status: Accepted (Alex, 2026-12-03). Built in steps; "Built so far" below says which.
+- Date: 2026-12-03
+
+## Context
+
+### What a person expects
+
+A goal is one piece of work, whoever does its tasks and on whichever computer. When a
+card reaches a review lane, anyone on the project can read its code, review it, get a
+finding fixed and accept it, without the author's computer being on. Two people on one
+goal don't end up with two pull requests, and nobody finds out at merge time that they
+changed the same code.
+
+### What happens today
+
+- The board is shared live through MemSync (`runtime/sharing/board`). Code is not: it
+  leaves a computer only when someone ships (`PullRequestService.create`), which commits
+  the whole goal checkout at once (`git add -A`) and pushes.
+- Each computer gets its own branch of a goal, named after the task that begins it, and
+  opens its own pull request (`runtime/goal-branch.ts`, `worksHere`). Pull request
+  records live in each computer's own state.
+- Teammates see a card's summary, its code review and a copy of its diff, sent through
+  MemSync (`runtime/sharing/cards`). They cannot run a review or a fix on it.
+- Workers on one computer coordinate live through Memtrace Fleet (declare, edit,
+  record). Nothing of that crosses computers.
+- A finding on someone else's task can only be sent to their worker, which waits for
+  them to allow it.
+
+### What others do
+
+Cloud agents (Copilot, Codex, Cursor, Devin, Claude Code) treat the pull request's
+branch on the remote as the truth: anyone, or any agent, pushes a fix to it. Entire
+groups every person's branch under one "Trail" on a shared forge. Zed Delta syncs
+working copies live through a service that holds the code. The local agent boards
+(Conductor, Cline Kanban) have no team story beyond GitHub.
+
+## Decision
+
+On a shared project, a goal has **one branch on the team's own remote** and **one pull
+request**. Every computer keeps its own working copy of that branch. Code travels only
+between a computer and that remote; MemSync carries names and states, never code.
+
+1. **One branch.** The goal's branch name is decided once and carried on the shared
+   board. A second computer adopts it and fetches it; it does not make a branch of its
+   own.
+2. **Publish at hand-off.** When a task's worker finishes, MemCode commits that task's
+   files, brings in what teammates pushed meanwhile, and pushes. A card in a review lane
+   therefore always has its code on the remote.
+3. **A running worker's files never change under it.** Other people's code comes into a
+   working copy at two moments only: before a worker starts, and when a task finishes.
+   A conflict can therefore appear only at task finish, and it belongs to the task that
+   finishes second: its worker reconciles before the task counts as finished. Two
+   changes that cannot both stand go to Decisions, as on one computer.
+4. **One pull request.** It opens as a draft at the first publish and belongs to the
+   goal. Its number, address and state go on the shared board; a second computer adopts
+   it. Accepting the goal marks it ready and merges it.
+5. **Fix from anywhere.** A finding is fixed by a worker on the computer of the person
+   who asks, on the goal's branch, pushed to the same pull request. Nobody runs another
+   person's worker. A person's own task, on either of their computers, continues its
+   own worker.
+6. **Consent once.** Publishing automatically is asked once, when a project is shared
+   (or first used with this version). Personal projects keep today's rule: nothing is
+   pushed without a click that lists the steps.
+7. **No force-push, no rewriting what is published.** A push that is refused is
+   followed by a fetch, bringing the new work in, and another push.
+
+Not chosen:
+
+- **A branch per person under the goal** (today's shape, and Entire's): simple, but
+  conflicts inside a goal surface only at merge, and a goal has several pull requests.
+- **Live-synced working copies** (Zed Delta, Sturdy): needs a service holding the code,
+  and merges text, not meaning.
+- **A pull request per task stacked on a goal branch**: more ceremony than a goal needs;
+  stacks are chains and a goal's tasks are a fan.
+
+## Where two people on one goal can collide
+
+| Where | What MemCode does | Who waits |
+| --- | --- | --- |
+| The same task started on two computers | The card says where it runs; it cannot start twice | Nobody |
+| Different files | Nothing | Nobody |
+| The same file, different lines | Git combines them at finish; the goal's build and tests run on the result | Nobody, unless it breaks |
+| The same lines | The later task's worker reconciles before the task finishes | That card |
+| Two changes that cannot both stand | Decisions, with what each worker wants, for both people | Those two tasks |
+| The integration branch moved | One person brings it in and publishes; the rest fetch | Nobody |
+| Two goals with the same files | Merge order in the acceptance lane | The goal that goes second |
+| Two people act on one pull request | A finding says who is fixing it; a second merge finds it merged | Nobody |
+| Someone is offline or has not published | The card says the code is still on their computer | That card's review |
+
+## Consequences
+
+- Review, fix and accept work from any computer on the project.
+- A goal's work is committed per task, not in one lump. A file two tasks on one computer
+  both edited is committed with the task that finishes last.
+- The copy of each diff that goes through MemSync is no longer needed once teammates
+  read changes from the fetched branch.
+- A draft pull request exists from the first finished task. Repositories that run CI
+  on every push to a pull request will run it more often.
+- Fleet's "who is changing what" has to cross computers as text for conflicts to be
+  caught before task finish. Until then they are caught at task finish.
+
+## Built so far
+
+- 2026-12-03: the accept flow in four steps (What ships, Code review, Checks, Merge) and
+  **Fix now** on a finding, for tasks whose worker is on this computer.

@@ -76,16 +76,27 @@ export function AcceptanceDrawer({ goal, project, state, openTask, notify, close
         ) : (
           <>
             <BringBaseIn goal={goal} tasks={facts.tasks} notify={notify} />
-            <PullRequestPanel epic={goal} notify={notify} mergeOrder={mergeOrderOf(facts, goal.id)}>
-              {shipsWith}
-              <GoalOverlap
-                epic={goal}
-                epics={facts.epics as Epic[]}
-                tasks={facts.tasks as WorkItem[]}
-                pullRequests={state.pullRequests}
-                notify={notify}
-              />
-            </PullRequestPanel>
+            <PullRequestPanel
+              epic={goal}
+              notify={notify}
+              mergeOrder={mergeOrderOf(facts, goal.id)}
+              ships={shipsWith}
+              order={
+                <GoalOverlap
+                  epic={goal}
+                  epics={facts.epics as Epic[]}
+                  tasks={facts.tasks as WorkItem[]}
+                  pullRequests={state.pullRequests}
+                  notify={notify}
+                />
+              }
+              openTask={(taskId) => {
+                const task = facts.tasks.find((item) => item.id === taskId);
+                if (!task) return;
+                close();
+                openTask(task as WorkItem);
+              }}
+            />
           </>
         )}
         {shipped && <div className="acceptance-section">{shipsWith}</div>}

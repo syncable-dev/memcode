@@ -3,6 +3,7 @@ import type { WorkerChanges } from "../src/changes";
 import {
   buildTimeoutMinutes,
   checksToStart,
+  fixCandidate,
   plural,
   routeFinding,
   shortSha,
@@ -173,7 +174,7 @@ export class PrChecks {
       tasks: this.deps
         .state()
         .tasks.filter((task) => task.epicId === target.epic.id && !task.example)
-        .map((task) => ({ id: task.id, identifier: task.identifier, title: task.title })),
+        .map(fixCandidate),
     };
   }
 
