@@ -47,6 +47,40 @@ The goal's card lists its merged pull requests once there is one, what is in pro
 and how many tasks are left. Two open branches that change the same file meet when one
 merges: the other is marked **Needs update**. Fleet coordinates workers on one branch.
 
+The Roadmap's header counts **N open goals · M shipped**, and the sidebar shows the
+open count.
+
+### Where the code is
+
+Each open goal's card answers "can my colleague pull this yet?" without a terminal
+(`src/goal-standing.ts`, `runtime/goal-standing.ts`):
+
+- **This computer**: edits not committed, commits not pushed (all of them when the
+  branch was never pushed), and whether the goal has the latest merge target as this
+  computer last fetched it ("Has the latest main" or "main has 3 newer commits").
+- **GitHub**: **No PR yet**, **PR #3 open**, **PR #3 conflicts with main** or
+  **Merged into main in PR #2**, linking to the pull request.
+- **Next**: one primary action, such as **Bring main into this goal**, **Push the
+  update** or **Merge PR into main**. The last two open the pull request sheet, which
+  lists each step before it runs.
+
+Git is read when the Roadmap opens and when the goal's work moves, never on every
+render. GitHub is asked through your own `gh`, once when the Roadmap opens and only
+about pull requests due a look (an open one not checked for five minutes, a merged one
+whose merge commit isn't known), and again from the card's refresh button. The answers
+are kept in the project's state (`pullRequestChecks`). Anything nobody has looked at yet
+reads **Not checked yet**; MemCode never fills in a pull request number, commit or state
+it wasn't told.
+
+**Needs update** shows only while it is true, and says which kind: **main moved ahead**
+(another goal's merge changed files this goal uses, and this goal doesn't have it yet)
+or **conflicts on GitHub** (GitHub reports that the open pull request conflicts). A goal
+that already has the new code loses the flag.
+
+Shipped goals are listed apart under **Shipped**, with a **Shipped · PR #2** badge
+that opens the pull request, the merge commit GitHub reported, and **View merged
+changes**.
+
 On a shared project every branch is named after the task that begins it, so two computers
 that start the same goal before their boards have met can both push. Starting the same
 *task* on both is the case that is refused: the second push fails.
@@ -72,17 +106,18 @@ work never picks up an old branch.
 You can see and change where goals start (`runtime/branches.ts`,
 `src/components/BaseBranchPicker.tsx`, `src/components/Roadmap.tsx`):
 
-- The **branch beside the project's name** in the top bar, on every view, shows the
-  base. Opening it says which rule chose it, for example "34 of your last 40 merged
-  pull requests went to dev". Pick a branch to always use it (saved as the project's
-  `baseBranch`), or go back to letting MemCode work it out.
+- **Merge target · dev**, beside the project's name in the top bar, on every view,
+  shows the base: where goals branch from and where their pull requests merge. Opening
+  it says which rule chose it, for example "34 of your last 40 merged pull requests went
+  to dev". Pick a branch to always use it (saved as the project's `baseBranch`), or go
+  back to letting MemCode work it out.
 - Each goal card has a branch line. Before a goal's work starts it reads "New
   branch from dev when work starts", and you can pick another branch for that goal
   alone (its own `baseBranch`, which wins over the project's). Once a worker has
   run, it shows the goal's branch. A goal that names a branch no worker here has
   used, such as one copied from another project, offers **Start fresh from dev**:
   its next work gets a new branch from the base. A goal whose work has started
-  keeps its branch; use Update from its base instead.
+  keeps its branch; use **Bring dev into this goal** instead.
 
 The project switcher shows the GitHub repository (owner/name) under the project's
 name, or the folder's name when it has no GitHub remote. Nothing here deletes or
@@ -105,8 +140,18 @@ After a goal's pull request merges, MemCode tidies up that branch's checkout
 4. Only if the import moved what the count said does it remove the checkout with
    `git worktree remove`. The branch stays.
 
-If anything stops it, nothing is removed and the Roadmap's shipped note says why,
-for example when the bundled engine can't import goal history yet.
+Windows refuses to rename a folder while something holds a file in it open, such as a
+virus scanner or a process that is exiting. MemCode tries the move again a few times
+over about a second, then copies the records and removes the original only once the
+copy is whole (`runtime/worker-records.ts`). A copy that fails leaves the records
+where they were.
+
+If anything stops it, nothing is removed and the merge stands. The shipped goal's card
+says **Local cleanup pending** with the reason, **Retry** and **Details** (the raw
+error), for example when the bundled engine can't import goal history yet
+(`cleanupPending` on the goal). A retry runs the step that stopped and those after it:
+it doesn't import the history again once it is in, and keeps the task records and the
+merged status.
 
 ## Tasks in a goal share it
 
@@ -217,8 +262,8 @@ reviewed tasks to Done, and closes the goal when nothing of it is left.
 
 When a goal merges, MemCode compares the files it changed with each open goal's
 files. Only goals that share files are marked **Needs update**; the open Quick
-changes batch always is, because its base moved. **Update from dev** (named after
-the goal's integration branch) saves the goal's work as a commit, merges the newer
+changes batch always is, because its base moved. **Bring dev into this goal** (named
+after the goal's integration branch) saves the goal's work as a commit, merges the newer
 integration branch and refreshes that goal's code graph, which takes about a minute
 on a mid-size repository. Goals nobody has started are never marked: their branch
 starts from what was merged. Stop affected workers before updating, then run the
@@ -231,8 +276,9 @@ back to what it was before.
 
 ## Nothing happens without a click
 
-Commit, push, pull-request creation, merge and Update from dev happen only from an
-explicit action that lists each step first. MemCode never deploys.
+Commit, push, pull-request creation, merge and Bring dev into this goal happen only
+from an explicit action that lists each step first. On the goal card, **Merge PR into
+dev** opens the pull request sheet, which lists the steps. MemCode never deploys.
 
 ## Prerequisites across goals
 

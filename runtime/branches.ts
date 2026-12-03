@@ -138,7 +138,7 @@ async function startGoalFresh(
   if (!goal) throw Error("Goal not found.");
   if (goal.branch && hasStarted(state, goal))
     throw Error(
-      `${goal.title} already has work on ${goal.branch}. Use Update from ${goal.baseBranch ?? "dev"} to bring in newer work.`,
+      `${goal.title} already has work on ${goal.branch}. Use Bring ${goal.baseBranch ?? "dev"} into this goal for newer work.`,
     );
   if (baseBranch)
     await requireBranch(projectNamed(state, goal.projectId), baseBranch);

@@ -195,7 +195,7 @@ export const guideArticles: GuideArticle[] = [
       "Confirm. When your team approves the work, finish it from the same place.",
       "Quick changes ship the same way, all together.",
     ],
-    note: "After a goal ships, other open goals that use the same files show Needs update. One click on that goal brings it up to date.",
+    note: "Each goal card shows where its code is: on this computer, on GitHub, and the one thing to do next. After a goal ships, other open goals that use the same files show Needs update until they have its code.",
     details: [
       "Shipping a goal commits its work, pushes its branch and opens a pull request. The button reads Create pull request for a goal and Ship quick changes for quick changes.",
       "The description is written for reviewers: a summary, each task’s change in the worker’s own words, decisions a person made, and a test plan. Add a MemCode line adds a short credit.",
@@ -204,7 +204,10 @@ export const guideArticles: GuideArticle[] = [
       "Merge here or on GitHub. MemCode notices when you come back, and finishes the tasks that were in it. Newer work ships in the next one.",
       "A task whose worker failed or was stopped holds the pull request. Finish it, or tick the box that ships what it left.",
       "On a team, each person’s work on a goal ships in their own pull request.",
-      "Merging moves the reviewed tasks to Done and closes the goal when nothing is left. On a goal marked Needs update, Update from dev saves its work, brings in the newer code and refreshes its code context.",
+      "Merging moves the reviewed tasks to Done and closes the goal when nothing is left. On a goal marked Needs update, Bring dev into this goal saves its work, brings in the newer code and refreshes its code context.",
+      "The goal card’s This computer line counts edits not committed and commits not pushed, and says whether the latest integration branch is in the goal. Its GitHub line says No PR yet, PR open, PR conflicts, or Merged in PR #, with a link. Anything MemCode hasn’t looked at yet reads Not checked yet; the refresh button asks Git and GitHub again.",
+      "Needs update names its kind: the integration branch moved ahead of the goal here, or GitHub says the pull request conflicts. It goes away once the goal has that code.",
+      "Shipped goals are listed under Shipped with a Shipped · PR # badge, which opens the pull request, and the merge commit. If MemCode couldn’t tidy up a shipped goal’s folder yet, for example because Windows kept a file in it open, its card says Local cleanup pending. Retry keeps the merge and the task records; Details shows the error.",
     ],
     destination: "roadmap",
     related: ["roadmap", "review", "how-goals-work"],
@@ -244,7 +247,7 @@ export const guideArticles: GuideArticle[] = [
     note: "Name a goal by its outcome, like “Customers can export reports” or “Sign-in feels instant”. Add a line on why it matters.",
     details: [
       "New goal on the Roadmap creates an empty goal you fill in yourself.",
-      "The branch beside the project's name at the top shows where new goals start, on every page. MemCode works it out from your repository and says why when you open it. Pick a branch to always use it instead.",
+      "Merge target, beside the project's name at the top, shows the branch new goals start from and their pull requests merge into, on every page. MemCode works it out from your repository and says why when you open it. Pick a branch to always use it instead.",
       "Each goal card shows its branch. Before its work starts, you can pick another branch for that goal alone. A goal that names a branch no one here has worked on, such as one copied from another project, offers Start fresh.",
       "Quick changes have their own card. They ship together.",
       "Link tasks when one really needs another to finish first. Child tasks split a big request; related and duplicate links keep context.",
@@ -920,7 +923,7 @@ export const guideArticles: GuideArticle[] = [
       "Tasks in a goal share its branch and workspace, and their workers edit at the same time. Nothing is locked. Each worker says what it is about to change and why, and the others hear about it as it lands. Memtrace Fleet classes every edit: most are independent, some ask a worker to re-read first, and when two changes can’t both stand, the workers involved judge it. Only what they can’t settle comes to you in Decisions.",
       "Quick changes share one short-lived batch per project, with one branch and one pull request. The batch closes when it ships. If the integration branch moves underneath it, the next quick change starts a fresh batch.",
       "Shipping a goal commits its work, pushes its branch and opens a pull request with a description written for reviewers. With the GitHub CLI, you can merge from MemCode when GitHub allows it.",
-      "After a goal merges, open goals that touched the same files are flagged Needs update, and an open Quick changes batch always is. Update from dev saves the goal’s work as a commit, merges in the newer integration branch and refreshes its code context. If that would conflict, the update is undone in full and MemCode names the files.",
+      "After a goal merges, open goals that touched the same files are flagged Needs update, and an open Quick changes batch always is. Bring dev into this goal saves the goal’s work as a commit, merges in the newer integration branch and refreshes its code context. If that would conflict, the update is undone in full and MemCode names the files.",
     ],
     note: "Nothing is committed, pushed or merged without an explicit action that lists each step first. MemCode never deploys.",
     details: [
