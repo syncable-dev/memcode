@@ -92,10 +92,13 @@ agent's own report with local paths made repo-relative, decisions a person made,
 and a test plan. The fleet receipt is folded at the end. **Add a MemCode line**
 adds one line inside it and an `Orchestrated-by:` trailer to the commit.
 
-With the GitHub CLI, the sheet also shows the PR's review and checks. **Merge pull
-request** is available when GitHub would merge it, using the repository's merge
-method; otherwise the sheet says why. Merging closes the goal, moves its reviewed
-tasks to Done and marks open goals that use the same files **Needs update**.
+With the GitHub CLI, the sheet also shows the PR's review and checks. Before you
+merge, it shows three results: a Memtrace review of the whole PR on a clean checkout of
+the pushed commit, a build and test of the PR merged into its target, and GitHub's merge
+status. **Merge PR into dev** (named after the target) waits for GitHub and for those
+checks, using the repository's merge method; otherwise the sheet says why (see
+[Checks before merge](goals.md#checks-before-merge)). Merging closes the goal, moves its
+reviewed tasks to Done and marks open goals that use the same files **Needs update**.
 
 ## Save annotations, then send a follow-up
 

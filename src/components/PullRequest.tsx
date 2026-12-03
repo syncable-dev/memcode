@@ -12,6 +12,8 @@ import { isQuickChanges } from "../domain";
 import {
   descriptionParts,
   epicReadiness,
+  mergeGate,
+  shortSha,
   type MergeResult,
   type PullRequestStatus,
   type PullRequestPlan,
@@ -21,6 +23,7 @@ import {
 import { isOnBranch, pullRequestOf } from "../goal-work";
 import { Modal } from "./Dialogs";
 import MessageMarkdown from "./MessageMarkdown";
+import { PrChecksSection, useMergeChecks } from "./PrChecks";
 import { Spinner } from "./UI";
 
 interface Props {
@@ -79,6 +82,7 @@ export function PullRequestSheet({ epic, close, notify }: Props) {
       ) : (
         <PullRequestForm
           plan={plan}
+          projectId={epic.projectId}
           reload={reload}
           close={close}
           notify={notify}
@@ -92,6 +96,7 @@ export function PullRequestSheet({ epic, close, notify }: Props) {
 
 function PullRequestForm({
   plan,
+  projectId,
   reload,
   close,
   notify,
@@ -99,6 +104,7 @@ function PullRequestForm({
   onMerged,
 }: {
   plan: PullRequestPlan;
+  projectId: string;
   reload: () => void;
   close: () => void;
   notify: (message: string) => void;
@@ -140,17 +146,42 @@ function PullRequestForm({
     setBusy(false);
     reload();
   };
+  // Why the last Merge was refused, by GitHub, the checks, or a goal it waits for.
+  // Shown beside the button until the next try or refresh.
+  const [mergeError, setMergeError] = useState<string>();
   const merge = async () => {
     setBusy(true);
+    setMergeError(undefined);
     try {
       onMerged(await window.memcode.mergePullRequest(plan.epicId));
     } catch (failure) {
-      notify((failure as Error).message);
+      setMergeError((failure as Error).message);
       setBusy(false);
       reload();
     }
   };
   const open = plan.status?.state === "open";
+  // A pull request on GitHub gets the checks before Merge: Memtrace's review of the
+  // whole pull request and a build of its proposed merge, next to GitHub's status.
+  const checking =
+    !!plan.existing?.url &&
+    plan.existing.state !== "merged" &&
+    plan.existing.state !== "closed" &&
+    plan.status?.state !== "merged" &&
+    plan.status?.state !== "closed";
+  const checks = useMergeChecks(plan.epicId, checking);
+  const checksLoading = checking && !checks.view && !checks.error;
+  const gate = mergeGate({
+    base: plan.base,
+    status: plan.status,
+    headSha: checks.view?.headSha ?? plan.status?.headSha,
+    targetSha: checks.view?.targetSha,
+    review: checks.review,
+    proposedMerge: checks.proposedMerge,
+  });
+  const mergeReason =
+    mergeError ??
+    (checksLoading ? "Reading the pull request's latest commits first…" : gate.reason);
   const pendingChanges = plan.uncommitted.length > 0 || plan.ahead > 0;
   const changeAttribution = (include: boolean) =>
     window.memcode
@@ -180,7 +211,23 @@ function PullRequestForm({
             </button>
           )}
         </div>
-        {plan.status && <GitHubStatus status={plan.status} />}
+        {checking ? (
+          <PrChecksSection
+            checks={checks}
+            epicId={plan.epicId}
+            projectId={projectId}
+            base={plan.base}
+            status={plan.status}
+            refresh={() => {
+              setMergeError(undefined);
+              reload();
+              checks.run();
+            }}
+            notify={notify}
+          />
+        ) : (
+          plan.status && <GitHubStatus status={plan.status} />
+        )}
         {plan.blocker && !plan.existing ? (
           <p className="pr-blocker">{plan.blocker}</p>
         ) : (
@@ -275,7 +322,11 @@ function PullRequestForm({
         )}
       </div>
       <footer className="modal-footer">
-        <span>Nothing happens until you click.</span>
+        {open && mergeReason ? (
+          <span className="pr-merge-reason">{mergeReason}</span>
+        ) : (
+          <span>Nothing happens until you click.</span>
+        )}
         <div className="pr-actions">
           <button className="button secondary" onClick={close}>
             Cancel
@@ -297,18 +348,30 @@ function PullRequestForm({
           )}
           {open && plan.status?.needsBase && (
             <button className="button secondary" disabled={busy} onClick={() => void bringBase()}>
-              Update from {plan.base}
+              Bring {plan.base} into this goal
+            </button>
+          )}
+          {open && gate.recheck && (
+            <button
+              className="button secondary"
+              disabled={busy || checks.loading}
+              onClick={() => {
+                setMergeError(undefined);
+                checks.run("merge");
+              }}
+            >
+              Check the merge again
             </button>
           )}
           {open && (
             <button
               className="button primary"
-              disabled={busy || !!plan.status?.mergeBlocker}
-              title={plan.status?.mergeBlocker}
+              disabled={busy || checksLoading || !gate.allowed}
+              title={mergeReason}
               onClick={() => void merge()}
             >
               {busy && <Spinner size={12} />}
-              Merge pull request
+              Merge PR into {plan.base}
             </button>
           )}
         </div>
@@ -412,6 +475,12 @@ function MergeDone({
             Merged pull request
             {merged.pullRequest.number ? ` #${merged.pullRequest.number}` : ""}{" "}
             into <code>{merged.pullRequest.base}</code>
+            {merged.pullRequest.mergeCommit && (
+              <>
+                {" "}
+                as <code>{shortSha(merged.pullRequest.mergeCommit)}</code>
+              </>
+            )}
           </li>
           {merged.completedStories > 0 && (
             <li>

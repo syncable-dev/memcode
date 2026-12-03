@@ -3,10 +3,16 @@ import type { AppState, Epic, Project, WorkItem } from "../src/shared";
 import type { WorkerChanges } from "../src/changes";
 import {
   epicReadiness,
+  mergeGate,
+  parseCommandLine,
   type CreatePullRequest,
   type EpicPullRequest,
   type GitHubRepository,
   type MergeResult,
+  type PrCheckKind,
+  type PrChecksView,
+  type PrFix,
+  type PrFixesResult,
   type PullRequestPlan,
   type PullRequestResult,
   type UnfinishedTask,
@@ -37,6 +43,9 @@ import {
   handoffCredit,
 } from "./handoff";
 import { exec, git, now } from "./local";
+import { PrChecks } from "./pr-checks";
+import { remoteTip } from "./pr-git";
+import type { PrEngine } from "./pr-review";
 import type { CheckoutOutcome } from "./shipped-goal";
 import { withTemporaryFile } from "./temporary-file";
 
@@ -54,6 +63,15 @@ export interface PullRequestDependencies {
   readChanges?: (task: WorkItem) => Promise<WorkerChanges>;
   /** After a merge: add the goal's history to the project's index and remove its checkout. */
   retireShippedGoal?: (goal: Epic, mergedInto: string) => Promise<CheckoutOutcome>;
+  /**
+   * MemCode's data folder. The checks before Merge make their temporary checkouts in
+   * it; without it they don't run.
+   */
+  dataDir?: string;
+  /** The project's Memtrace engine, for the whole-PR review. */
+  engine?: PrEngine;
+  /** Sends a follow-up to a task's worker, the way Request fixes in task review does. */
+  sendFollowup?: (taskId: string, text: string) => Promise<void>;
 }
 
 interface RepositoryFacts {
@@ -112,6 +130,41 @@ export function registerPullRequests(
   register("epic:merge-pull-request", goal, (input) =>
     service.merge(input.epicId),
   );
+  register(
+    "epic:merge-checks",
+    goal.extend({ rerun: z.enum(["review", "merge"]).optional() }).strict(),
+    (input) => service.checks(input.epicId, input.rerun),
+  );
+  register(
+    "epic:pull-request-fixes",
+    z
+      .object({
+        epicId,
+        fixes: z
+          .array(
+            z
+              .object({
+                findingId: z.string().min(1).max(200),
+                taskId: z.string().min(1).max(200),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(100),
+      })
+      .strict(),
+    (input) => service.requestFixes(input.epicId, input.fixes),
+  );
+  register(
+    "project:set-build-command",
+    z
+      .object({
+        projectId: z.string().min(1).max(200),
+        command: z.string().max(4000),
+      })
+      .strict(),
+    (input) => service.setBuildCommand(input.projectId, input.command),
+  );
 }
 
 export function createPullRequestService(deps: PullRequestDependencies) {
@@ -125,7 +178,62 @@ export interface Starting {
 
 /** Commits, pushes, opens and merges a goal's PR, only when the person clicks. */
 export class PullRequestService {
-  constructor(private deps: PullRequestDependencies) {}
+  private prChecks?: PrChecks;
+
+  constructor(private deps: PullRequestDependencies) {
+    if (deps.dataDir)
+      this.prChecks = new PrChecks({
+        state: deps.state,
+        changed: deps.changed,
+        dataDir: deps.dataDir,
+        engine: deps.engine,
+        readChanges: (task) => this.readChanges()(task),
+        sendFollowup: deps.sendFollowup,
+      });
+  }
+
+  /**
+   * The checks before Merge: reads the pull request's head and its base, and starts
+   * Memtrace's review and the proposed merge when they haven't seen this head yet.
+   */
+  async checks(epicId: string, rerun?: PrCheckKind): Promise<PrChecksView> {
+    const { epic, path } = this.target(epicId);
+    const record = this.record(epic);
+    if (!record?.url || record.state === "merged" || record.state === "closed")
+      throw new Error("There's no open pull request to check.");
+    if (!this.prChecks) throw new Error("The checks before Merge aren't available here.");
+    const project = this.project(epic);
+    const cli = await this.gitHub();
+    const status = cli
+      ? await cli.status(path, record, record.base).catch(() => undefined)
+      : undefined;
+    return this.prChecks.refresh(
+      { epic, record, project, path, remote: await primaryRemote(path), status },
+      rerun,
+    );
+  }
+
+  async requestFixes(epicId: string, fixes: PrFix[]): Promise<PrFixesResult> {
+    if (!this.prChecks) throw new Error("Request fixes isn't available here.");
+    return this.prChecks.requestFixes(this.target(epicId).epic, fixes);
+  }
+
+  /** The project's build and test command. Empty clears it. */
+  async setBuildCommand(projectId: string, text: string): Promise<string[]> {
+    const project = this.deps.state().projects.find((item) => item.id === projectId);
+    if (!project || project.example)
+      throw new Error("Choose a local project first.");
+    const parsed = parseCommandLine(text);
+    if (parsed.error !== undefined) throw new Error(parsed.error);
+    if (parsed.argv.length) project.buildAndTestCommand = parsed.argv;
+    else delete project.buildAndTestCommand;
+    await this.deps.changed();
+    return parsed.argv;
+  }
+
+  async close(): Promise<void> {
+    await this.prChecks?.close();
+  }
 
   /** Also records a merge that happened on GitHub since the last look. */
   async plan(epicId: string): Promise<PullRequestPlan> {
@@ -191,6 +299,9 @@ export class PullRequestService {
     const pullRequest = this.remember(plan, opening, revision);
     this.confirmAttributionDefault();
     await this.deps.changed();
+    // A pull request that opens, or gets a new push, is reviewed and its merge built.
+    if (this.prChecks && pullRequest.url && pullRequest.number)
+      void this.checks(input.epicId).catch(() => undefined);
     return {
       pullRequest,
       committed,
@@ -276,6 +387,8 @@ export class PullRequestService {
     if (isEarlier || !status) return undefined;
     record.number ??= status.number;
     if (record.number === status.number) record.url = status.url;
+    if (record.number === status.number && status.mergeCommit)
+      record.mergeCommit ??= status.mergeCommit;
     if (status.state === "merged" && record.state !== "merged")
       await this.finishMerge(epic, record, starting);
     return status;
@@ -313,9 +426,39 @@ export class PullRequestService {
       );
     if (status.state !== "merged") {
       if (status.mergeBlocker) throw new Error(status.mergeBlocker);
+      const gate = mergeGate({
+        base: record.base,
+        status,
+        headSha: status.headSha,
+        targetSha: await this.baseTip(path, record),
+        review: record.review,
+        proposedMerge: record.proposedMerge,
+      });
+      if (!gate.allowed) throw new Error(gate.reason);
       await cli.merge(path, status.number, status.mergeMethod ?? "merge");
-    }
+      const merged = await cli.status(path, record, record.base).catch(() => undefined);
+      if (merged?.mergeCommit) record.mergeCommit = merged.mergeCommit;
+    } else if (status.mergeCommit) record.mergeCommit ??= status.mergeCommit;
     return this.finishMerge(epic, record);
+  }
+
+  /** Where the base is on the remote now, when a proposed merge needs comparing with it. */
+  private async baseTip(
+    path: string,
+    record: EpicPullRequest,
+  ): Promise<string | undefined> {
+    const built = record.proposedMerge;
+    if (!built?.targetSha || built.state === "unavailable") return undefined;
+    const remote = await primaryRemote(path);
+    return remote ? remoteTip(path, remote, record.base) : undefined;
+  }
+
+  private project(epic: Epic): Project {
+    const project = this.deps
+      .state()
+      .projects.find((item: Project) => item.id === epic.projectId);
+    if (!project?.path) throw new Error("Choose a local project folder first.");
+    return project;
   }
 
   /** A branch ships: its reviewed tasks are done and goals sharing its files are told. */

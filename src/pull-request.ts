@@ -31,6 +31,12 @@ export interface EpicPullRequest {
   revision?: string;
   /** How many tasks it finished when it merged. */
   tasks?: number;
+  /** The commit GitHub made on the base when it merged. */
+  mergeCommit?: string;
+  /** Memtrace's review of the whole pull request, at its latest head MemCode saw. */
+  review?: PrReviewResult;
+  /** The pull request merged into the base's tip on this computer, then built. */
+  proposedMerge?: ProposedMergeResult;
   createdAt: string;
   updatedAt: string;
 }
@@ -50,6 +56,10 @@ export interface PullRequestStatus {
   mergeBlocker?: string;
   /** The base moved: bringing it in is what makes it mergeable. */
   needsBase?: boolean;
+  /** The commit the pull request's branch is at on GitHub. */
+  headSha?: string;
+  /** Once merged: the commit GitHub made on the base. */
+  mergeCommit?: string;
 }
 
 export interface MergeResult {
@@ -153,4 +163,431 @@ export function descriptionParts(text: string): DescriptionPart[] {
   if (consumed < text.length)
     parts.push({ kind: "markdown", text: text.slice(consumed) });
   return parts.filter((part) => part.kind === "details" || part.text.trim());
+}
+
+/*
+ * Before Merge, the sheet runs three checks of its own: Memtrace's review of the whole
+ * pull request, a build of the proposed merge, and GitHub's merge status.
+ */
+
+/** How one check stands. "unavailable" means it could not run, and says why. */
+export type PrCheckState =
+  | "running"
+  | "passed"
+  | "found"
+  | "failed"
+  | "unavailable";
+
+/** The checks a person can run again from the sheet. */
+export type PrCheckKind = "review" | "merge";
+
+export interface PrFinding {
+  id: string;
+  title: string;
+  explanation: string;
+  severity: "critical" | "high" | "medium" | "low" | "info";
+  path?: string;
+  line?: number;
+  ruleId?: string;
+  /** The detector family that found it, as the engine reports it. */
+  source?: string;
+  recommendation?: string;
+  /**
+   * The goal's tasks that own its file. One: the finding goes to it. None or
+   * several: the person picks.
+   */
+  owners?: string[];
+}
+
+export interface PrReviewResult {
+  state: Exclude<PrCheckState, "failed">;
+  /** Memtrace's PR reviewer, or MemCode's own review of the PR diff standing in for it. */
+  reviewer?: "memtrace" | "local";
+  /** Why Memtrace's PR reviewer did not run, when MemCode's own review stood in. */
+  fallbackReason?: string;
+  /** Why no review could run. */
+  reason?: string;
+  /** The commit reviewed: a clean checkout of the pull request's head. */
+  headSha?: string;
+  /** The base's commit it was compared with. */
+  baseSha?: string;
+  findings: PrFinding[];
+  notes?: string[];
+  /** Findings sent to a task's worker, by finding. */
+  fixes?: Record<string, { taskId: string; at: string }>;
+  startedAt: string;
+  finishedAt?: string;
+}
+
+export interface ProposedMergeResult {
+  state: Exclude<PrCheckState, "found">;
+  /** The pull request's head that was merged. */
+  headSha?: string;
+  /** The base's tip it was merged into. */
+  targetSha?: string;
+  /** Files Git could not merge. Empty once it merged cleanly. */
+  conflicts?: string[];
+  /** The build and test command, as its program and arguments. */
+  command?: string[];
+  exitCode?: number | null;
+  timedOut?: boolean;
+  /** The last part of the command's output. */
+  output?: string;
+  durationMs?: number;
+  /** Why the build did not run, or the check could not. */
+  reason?: string;
+  /** The project has no build and test command yet. */
+  needsCommand?: boolean;
+  notes?: string[];
+  startedAt: string;
+  finishedAt?: string;
+}
+
+export interface PrTaskOption {
+  id: string;
+  identifier: string;
+  title: string;
+}
+
+/** What the sheet shows of the checks, read when it opens and after each push. */
+export interface PrChecksView {
+  /** The pull request's head and the base's tip, as just read. */
+  headSha?: string;
+  targetSha?: string;
+  /** Why they could not be read, so nothing new could run. */
+  error?: string;
+  review?: PrReviewResult;
+  proposedMerge?: ProposedMergeResult;
+  /** The project's build and test command. */
+  command?: string[];
+  /** The goal's tasks a finding can be sent to. */
+  tasks: PrTaskOption[];
+}
+
+export interface PrFix {
+  findingId: string;
+  taskId: string;
+}
+
+export interface PrFixesResult {
+  sent: { taskId: string; identifier: string; findings: number }[];
+}
+
+/** How long the build and test command may run on the proposed merge. */
+export const buildTimeoutMinutes = 20;
+
+export function shortSha(sha?: string): string {
+  return sha ? sha.slice(0, 7) : "";
+}
+
+/**
+ * Which checks start now. A new head starts both; a base that moved only offers a
+ * new proposed merge (the sheet asks first). One that MemCode closed on starts again.
+ */
+export function checksToStart(input: {
+  headSha?: string;
+  review?: Pick<PrReviewResult, "state" | "headSha">;
+  proposedMerge?: Pick<ProposedMergeResult, "state" | "headSha">;
+  /** The head each running check is working on. */
+  running: Partial<Record<PrCheckKind, string>>;
+  rerun?: PrCheckKind;
+}): Record<PrCheckKind, boolean> {
+  const due = (
+    kind: PrCheckKind,
+    result?: { state: PrCheckState; headSha?: string },
+  ) => {
+    if (!input.headSha) return false;
+    if (input.rerun === kind) return true;
+    const running = input.running[kind];
+    if (running !== undefined) return running !== input.headSha;
+    if (!result || result.headSha !== input.headSha) return true;
+    return result.state === "running";
+  };
+  return {
+    review: due("review", input.review),
+    merge: due("merge", input.proposedMerge),
+  };
+}
+
+export interface MergeGate {
+  allowed: boolean;
+  reason?: string;
+  /** The proposed merge is out of date: checking it again is the way on. */
+  recheck?: boolean;
+}
+
+/**
+ * Whether "Merge PR into <base>" is available. GitHub's rules come first (required
+ * checks, reviews, conflicts), then the proposed merge MemCode built, which must be
+ * of today's head and base. Review findings inform; they don't block.
+ */
+export function mergeGate(input: {
+  base: string;
+  status?: PullRequestStatus;
+  headSha?: string;
+  targetSha?: string;
+  review?: Pick<PrReviewResult, "state">;
+  proposedMerge?: ProposedMergeResult;
+}): MergeGate {
+  const { base, status, proposedMerge: built } = input;
+  if (!status)
+    return blocked(
+      "Install the GitHub CLI (gh) and sign in to merge from MemCode.",
+    );
+  if (status.mergeBlocker) return blocked(status.mergeBlocker);
+  if (built?.state === "running")
+    return blocked(`Wait for the proposed merge into ${base} to finish.`);
+  if (built && built.state !== "unavailable") {
+    if (input.headSha && built.headSha && built.headSha !== input.headSha)
+      return {
+        allowed: false,
+        reason: "The pull request changed since its proposed merge was checked.",
+        recheck: true,
+      };
+    if (input.targetSha && built.targetSha && built.targetSha !== input.targetSha)
+      return {
+        allowed: false,
+        reason: `${base} moved since the proposed merge was checked.`,
+        recheck: true,
+      };
+    if (built.state === "failed")
+      return blocked(
+        built.conflicts?.length
+          ? `It conflicts with ${base} in ${plural(built.conflicts.length, "file")}.`
+          : built.timedOut
+            ? `The build of the proposed merge didn't finish in ${buildTimeoutMinutes} minutes.`
+            : "The build of the proposed merge failed.",
+      );
+  }
+  if (input.review?.state === "running")
+    return blocked("Wait for the Memtrace PR review to finish.");
+  return { allowed: true };
+}
+
+function blocked(reason: string): MergeGate {
+  return { allowed: false, reason };
+}
+
+export function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** The files a task owns: the ones it declared in its scope and the ones it edited. */
+export interface TaskFiles {
+  taskId: string;
+  scope: string[];
+  edited: string[];
+}
+
+/**
+ * The task a finding on this file goes to. The one task that edited it wins; otherwise
+ * a single task that declared it. None, or several, and the person picks.
+ */
+export function routeFinding(
+  path: string | undefined,
+  tasks: TaskFiles[],
+): { taskId: string } | { choose: "none" | "several"; candidates: string[] } {
+  const file = path ? normalizedPath(path) : "";
+  if (!file) return { choose: "none", candidates: [] };
+  const editors = tasks.filter((task) =>
+    task.edited.some((edited) => normalizedPath(edited) === file),
+  );
+  if (editors.length === 1) return { taskId: editors[0].taskId };
+  const declared = tasks.filter((task) =>
+    task.scope.some((entry) => scopeCovers(entry, file)),
+  );
+  const candidates = [
+    ...new Set([...editors, ...declared].map((task) => task.taskId)),
+  ];
+  if (candidates.length === 1) return { taskId: candidates[0] };
+  return { choose: candidates.length ? "several" : "none", candidates };
+}
+
+function normalizedPath(path: string): string {
+  return path.trim().replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+/** A scope entry is a file, or a folder that holds it. */
+function scopeCovers(entry: string, file: string): boolean {
+  const scope = normalizedPath(entry);
+  return !!scope && (scope === file || file.startsWith(scope + "/"));
+}
+
+const shellOperators = new Set(["&&", "||", "|", ";", "&", ">", ">>", "<", "2>", "2>&1"]);
+
+/**
+ * Splits a typed command into its program and arguments, with quotes the way a shell
+ * reads them. MemCode runs it without a shell, so `&&` and pipes are refused.
+ */
+export function parseCommandLine(
+  text: string,
+): { argv: string[]; error?: undefined } | { argv?: undefined; error: string } {
+  const argv: string[] = [];
+  let current = "",
+    quote: '"' | "'" | undefined,
+    started = false,
+    quoted = false;
+  const finish = () => {
+    if (!started) return;
+    if (!quoted && shellOperators.has(current)) throw current;
+    argv.push(current);
+    current = "";
+    started = quoted = false;
+  };
+  try {
+    for (let index = 0; index < text.length; index++) {
+      const char = text[index];
+      if (quote) {
+        if (char === quote) quote = undefined;
+        else if (
+          quote === '"' &&
+          char === "\\" &&
+          (text[index + 1] === '"' || text[index + 1] === "\\")
+        )
+          current += text[++index];
+        else current += char;
+      } else if (char === '"' || char === "'") {
+        quote = char;
+        started = quoted = true;
+      } else if (/\s/.test(char)) finish();
+      else {
+        current += char;
+        started = true;
+      }
+    }
+    if (quote) return { error: "A quote isn't closed." };
+    finish();
+  } catch (operator) {
+    return {
+      error: `MemCode runs one command without a shell, so ${operator} doesn't work. Put the steps in a script, such as npm run verify.`,
+    };
+  }
+  if (argv.length > 64 || argv.some((part) => part.length > 2000))
+    return { error: "That command is too long." };
+  return { argv };
+}
+
+/** The command as a person would type it again. */
+export function formatCommand(argv: readonly string[]): string {
+  return argv
+    .map((part) => {
+      if (part && !/[\s"']/.test(part)) return part;
+      let quoted = "";
+      for (let index = 0; index < part.length; index++) {
+        const char = part[index];
+        const next = part[index + 1];
+        quoted +=
+          char === '"'
+            ? '\\"'
+            : char === "\\" && (next === undefined || next === '"' || next === "\\")
+              ? "\\\\"
+              : char;
+      }
+      return `"${quoted}"`;
+    })
+    .join(" ");
+}
+
+/** One line per check: its state, a short label and what is worth knowing. */
+export interface PrCheckRow {
+  state: PrCheckState;
+  label: string;
+  detail?: string;
+}
+
+export function reviewRow(
+  review: PrReviewResult | undefined,
+  error?: string,
+): PrCheckRow {
+  if (!review)
+    return error
+      ? { state: "unavailable", label: "Could not run", detail: error }
+      : { state: "running", label: "Starting…" };
+  const reviewer =
+    review.reviewer === "local"
+      ? `MemCode's own review of the diff stood in. ${review.fallbackReason ?? ""}`.trim()
+      : review.reviewer === "memtrace"
+        ? "Memtrace's PR reviewer, on a clean checkout of the pushed commit."
+        : undefined;
+  if (review.state === "running")
+    return {
+      state: "running",
+      label: "Running…",
+      detail: review.headSha ? `Reviewing ${shortSha(review.headSha)}.` : undefined,
+    };
+  if (review.state === "unavailable")
+    return { state: "unavailable", label: "Could not run", detail: review.reason };
+  if (review.state === "passed")
+    return { state: "passed", label: "No findings", detail: reviewer };
+  return {
+    state: "found",
+    label: `Found ${review.findings.length}`,
+    detail: reviewer,
+  };
+}
+
+export function proposedMergeRow(
+  built: ProposedMergeResult | undefined,
+  base: string,
+  error?: string,
+): PrCheckRow {
+  if (!built)
+    return error
+      ? { state: "unavailable", label: "Could not run", detail: error }
+      : { state: "running", label: "Starting…" };
+  if (built.state === "running")
+    return {
+      state: "running",
+      label: built.command ? "Building…" : "Merging…",
+      detail: `Merging the pull request into ${base} on this computer.`,
+    };
+  if (built.conflicts?.length)
+    return {
+      state: "failed",
+      label: `Conflicts in ${plural(built.conflicts.length, "file")}`,
+      detail: `Git can't merge it into ${base} cleanly.`,
+    };
+  if (built.state === "unavailable")
+    return {
+      state: "unavailable",
+      label: built.needsCommand ? "Merges cleanly · not built" : "Could not run",
+      detail: built.reason,
+    };
+  const ran = built.command ? formatCommand(built.command) : "The command";
+  if (built.state === "passed")
+    return {
+      state: "passed",
+      label: "Passed",
+      detail: `Merges cleanly. ${ran} exited 0.`,
+    };
+  return {
+    state: "failed",
+    label: built.timedOut ? "Timed out" : "Failed",
+    detail: built.timedOut
+      ? `${ran} didn't finish in ${buildTimeoutMinutes} minutes and was stopped.`
+      : `Merges cleanly, but ${ran} exited ${built.exitCode ?? "without a code"}.`,
+  };
+}
+
+export function gitHubRow(status: PullRequestStatus | undefined): PrCheckRow {
+  if (!status)
+    return {
+      state: "unavailable",
+      label: "Could not run",
+      detail: "Install the GitHub CLI (gh) and sign in to see GitHub's merge status.",
+    };
+  if (status.mergeBlocker)
+    return status.checks === "pending" && status.mergeBlocker === "Checks are still running."
+      ? { state: "running", label: "Checks running", detail: status.mergeBlocker }
+      : { state: "failed", label: "Blocked", detail: status.mergeBlocker };
+  return {
+    state: "passed",
+    label: "Ready",
+    detail: {
+      none: "GitHub would merge it. No checks ran on it.",
+      passing: "GitHub would merge it. Its checks passed.",
+      failing: "GitHub would merge it. Checks that aren't required failed.",
+      pending: "GitHub would merge it. Checks that aren't required are still running.",
+    }[status.checks],
+  };
 }

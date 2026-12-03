@@ -8,7 +8,8 @@ import { withTemporaryFile } from "./temporary-file";
 
 const networkTimeoutMs = 120_000;
 const statusFields =
-  "number,url,state,isDraft,reviewDecision,mergeStateStatus,statusCheckRollup";
+  "number,url,state,isDraft,reviewDecision,mergeStateStatus,statusCheckRollup,headRefOid,mergeCommit";
+const commitSha = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 const failedConclusions = [
   "FAILURE",
   "TIMED_OUT",
@@ -39,6 +40,8 @@ interface RawPullRequest {
   reviewDecision?: string;
   mergeStateStatus?: string;
   statusCheckRollup?: CheckRollupItem[];
+  headRefOid?: string;
+  mergeCommit?: { oid?: string } | null;
 }
 
 /** The pull-request operations MemCode performs through the person's own `gh`. */
@@ -153,6 +156,10 @@ export function readPullRequestStatus(
     review: reviewOf(raw.reviewDecision),
     checks: checksOf(raw.statusCheckRollup ?? []),
     ...(mergeMethod ? { mergeMethod } : {}),
+    ...(commitSha.test(raw.headRefOid ?? "") ? { headSha: raw.headRefOid } : {}),
+    ...(commitSha.test(raw.mergeCommit?.oid ?? "")
+      ? { mergeCommit: raw.mergeCommit!.oid }
+      : {}),
   };
   const blocker = mergeBlocker(status, raw.mergeStateStatus, base);
   return {
@@ -188,7 +195,10 @@ function checksOf(rollup: CheckRollupItem[]): PullRequestStatus["checks"] {
   return pending ? "pending" : "passing";
 }
 
-/** GitHub's own view of mergeability, phrased as the next thing to do. */
+/**
+ * GitHub's own view of mergeability, phrased as the next thing to do. UNSTABLE is
+ * GitHub saying the checks that fail or still run are not required, so they don't block.
+ */
 function mergeBlocker(
   status: PullRequestStatus,
   mergeState: string | undefined,
@@ -201,8 +211,11 @@ function mergeBlocker(
     return "A reviewer requested changes.";
   if (status.review === "review-required")
     return "Waiting for an approving review.";
-  if (status.checks === "failing") return "Checks are failing on GitHub.";
-  if (status.checks === "pending") return "Checks are still running.";
+  const required = mergeState !== "UNSTABLE";
+  if (required && status.checks === "failing")
+    return "Checks are failing on GitHub.";
+  if (required && status.checks === "pending")
+    return "Checks are still running.";
   if (mergeState === "DIRTY")
     return `The branch has merge conflicts with ${base}.`;
   if (mergeState === "BEHIND")
