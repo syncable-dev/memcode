@@ -181,6 +181,20 @@ test("a shipped goal links its pull request and the merge commit GitHub reported
   assert.equal(mergeCommitUrl("https://evil.test/acme/murmur/pull/2", MERGE), undefined);
 });
 
+test("a goal merged from the PR sheet shows its merge commit before GitHub is asked", () => {
+  const merged = pullRequest({
+    epicId: "e1",
+    branch: "feat/pairing",
+    number: 2,
+    url: "https://github.com/acme/murmur/pull/2",
+    state: "merged",
+    mergeCommit: MERGE,
+  });
+
+  assert.equal(shippedPullRequest([merged], [], { id: "e1" }).mergeCommit, MERGE);
+  assert.deepEqual(dueForCheck([merged], [], Date.parse(AT)), [], "a known merge commit needs no look");
+});
+
 test("GitHub is asked only about pull requests due a look", () => {
   const now = Date.parse(AT);
   const open = pullRequest();
