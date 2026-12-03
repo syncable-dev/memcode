@@ -457,6 +457,10 @@ export async function installNativeBridge(): Promise<void> {
     openMergeCommit: (epicId, number) =>
       call("epic:open-merge-commit", { epicId, number }),
     retryGoalCleanup: (epicId) => call("epic:retry-cleanup", { epicId }),
+    goalOverlaps: (projectId, refresh) =>
+      call("epic:overlaps", { projectId, ...(refresh ? { refresh } : {}) }),
+    chooseGoalOverlap: (input) => call("epic:choose-overlap", input),
+    checkMergeOrder: (input) => call("epic:check-merge-order", input),
     placeWork: (projectId, request) =>
       call("goal:place", { projectId, request }),
     planGoal: (input) => call("goal:plan", input),

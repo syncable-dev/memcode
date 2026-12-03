@@ -13,6 +13,9 @@ reads the code and plans it. Nothing changes yet.
 - One small task becomes a quick change.
 - Bigger work becomes a goal with as many tasks as it has parts, up to 20. A task can
   wait for earlier ones; the rest start at once.
+- When tasks that start at once share an interface, each brief ends with a short
+  note: what calls it, its names and shape, and one check that the two fit. A worker
+  whose code says otherwise is told to say so before building a second version.
 - Separate outcomes become separate goals. One outcome is one goal, however large.
 - If an open goal is already changing the same code, the new work joins it.
   MemCode compares the files the plan touches with each open goal's files and
@@ -279,6 +282,56 @@ back to what it was before.
 Commit, push, pull-request creation, merge and Bring dev into this goal happen only
 from an explicit action that lists each step first. On the goal card, **Merge PR into
 dev** opens the pull request sheet, which lists the steps. MemCode never deploys.
+
+## Goals that change the same files
+
+Each goal works on its own branch, so two goals can build the same thing without either
+knowing until they meet at merge. MemCode compares open goals while their work is under
+way (`runtime/goal-overlap.ts`, `src/components/GoalOverlap.tsx`).
+
+- For each pair of open goals it reads the files each goal's branch changed since it met
+  its integration branch, the uncommitted and new files in the goal's own checkout, and
+  the files its running workers declared to Fleet and haven't recorded yet.
+- A file both goals changed is **identical** when both have the same content (or both
+  deleted it), and **differs** otherwise. A file that is only declared so far is **about
+  to change**.
+- It compares when the Roadmap opens, when a worker's run ends, when a pull request
+  changes and when you choose **Check again**, never on a timer. Git runs a few times per
+  goal, and only the shared files are hashed.
+
+An affected goal card says, for example, "Shares 16 files with “Runtime” · 9 identical,
+7 differ", and lists the files. There are three choices:
+
+- **Make this goal depend on the other** adds the other goal's tasks on its branch (the
+  ones that changed the shared files, when that is known) as prerequisites of this goal's
+  tasks that haven't started, checked as described under
+  [prerequisites across goals](#prerequisites-across-goals). This goal's pull request
+  merges after the other's. Running work is not stopped.
+- **The other goal owns the shared code** records that on both cards.
+- **Keep going independently** hides the notice until the shared files, or how they
+  compare, change.
+
+**Change** takes a choice back, including the prerequisites it added.
+
+### Checking the merge order
+
+When both goals have an open pull request, **Check merge order** fetches the base and
+both pull requests' branches, adds a temporary checkout of the base's tip outside the
+project and merges one pull request, then the other. If that conflicts, it tries the
+other order. It reports one of three results: the shared files are identical, Git
+conflicts (naming the files), or a clean Git merge. Hooks don't run, workers keep
+running, and the temporary checkout is removed afterwards. Building and testing the
+merged code is not part of this check; the pull request sheet does that.
+
+### When one of them merges
+
+When one of two overlapping goals merges, the other is marked **Needs update** with the
+shared files, unless it has brought a newer base in since they were last compared. Its
+card says to bring the base in before merging, and **Merge pull request** waits until
+it has. Update from dev clears the mark; for real conflicts, **Have a worker resolve it**
+does. Only the merge waits, never the work. The same wait applies to any goal marked
+Needs update with files, and to a goal made to depend on one that hasn't merged yet. A
+merge made on GitHub itself is not held.
 
 ## Prerequisites across goals
 

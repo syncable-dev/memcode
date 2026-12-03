@@ -127,6 +127,7 @@ export const guideArticles: GuideArticle[] = [
     note: "A goal is an outcome you want. A task is one piece of work for a worker. Quick changes are small tasks that ship together. No worker connected yet? Your request becomes one task you can edit.",
     details: [
       "To spot a goal that’s already changing the same code, MemCode compares the files your plan touches with each open goal’s files. The plan names the shared file when it suggests joining a goal.",
+      "When tasks that start together share an interface, each task’s description ends with a short note: what calls it, its names and shape, and one check that both sides fit.",
       "More options opens the full form, if you’d rather write a task yourself.",
     ],
     destination: "roadmap",
@@ -208,6 +209,7 @@ export const guideArticles: GuideArticle[] = [
       "The goal card’s This computer line counts edits not committed and commits not pushed, and says whether the latest integration branch is in the goal. Its GitHub line says No PR yet, PR open, PR conflicts, or Merged in PR #, with a link. Anything MemCode hasn’t looked at yet reads Not checked yet; the refresh button asks Git and GitHub again.",
       "Needs update names its kind: the integration branch moved ahead of the goal here, or GitHub says the pull request conflicts. It goes away once the goal has that code.",
       "Shipped goals are listed under Shipped with a Shipped · PR # badge, which opens the pull request, and the merge commit. If MemCode couldn’t tidy up a shipped goal’s folder yet, for example because Windows kept a file in it open, its card says Local cleanup pending. Retry keeps the merge and the task records; Details shows the error.",
+      "When another goal that changed the same files merged first, Merge PR into dev waits until you bring dev into this goal. Its work goes on meanwhile.",
     ],
     destination: "roadmap",
     related: ["roadmap", "review", "how-goals-work"],
@@ -931,6 +933,8 @@ export const guideArticles: GuideArticle[] = [
     note: "Nothing is committed, pushed or merged without an explicit action that lists each step first. MemCode never deploys.",
     details: [
       "Before a task starts, MemCode checks that any prerequisite from another goal is actually in this goal’s workspace. If its files are missing, the task waits and MemCode names what’s missing.",
+      "When two open goals change the same files, both cards say how many, which are identical and which differ. MemCode compares them when the Roadmap opens, when a worker finishes and when you ask. Make one goal wait for the other, say which goal owns the shared code, or keep going independently until the overlap changes.",
+      "With both pull requests open, Check merge order merges them in a temporary copy of the code, in both orders if needed, and reports identical changes, Git conflicts or a clean merge. The pull request sheet checks the build.",
       "Each goal has its own code index, so quality, impact and search describe that goal’s code. An idle goal’s index stops once its workers and reviews finish; its files stay on disk for next time.",
       "Workers and reviews share the worker limit in Settings. A goal’s review waits until its edits settle.",
       "On a team, each person runs workers on their own copy of the code. The shared board doesn’t move code between computers; Git does.",
