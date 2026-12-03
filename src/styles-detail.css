@@ -1840,3 +1840,180 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* Worker status row: last event, how long ago, what happens next. */
+.worker-status-row {
+  display: grid;
+  gap: 5px;
+  margin: -9px 0 16px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted);
+  border-radius: 5px;
+  background: var(--white);
+}
+.worker-status-row.tone-live {
+  border-left-color: var(--mint);
+}
+.worker-status-row.tone-wait {
+  border-left-color: var(--cyan);
+}
+.worker-status-row.tone-done {
+  border-left-color: var(--mint-ink);
+}
+.worker-status-row.tone-problem {
+  border-left-color: #c2563f;
+}
+.worker-status-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.worker-status-line strong {
+  font-size: 12px;
+  font-weight: 550;
+  color: #253b2e;
+}
+.worker-status-ago {
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.worker-status-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #5e6f64;
+}
+.worker-status-next .text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--mint-ink);
+  white-space: nowrap;
+}
+
+/* Editable paths beside the Run button. */
+.task-scope {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--white);
+  font-size: 11px;
+  color: #5e6f64;
+}
+.task-scope-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.task-scope-head .text-button {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--mint-ink);
+}
+.task-scope ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.task-scope li code {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--mint-wash);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink);
+}
+.task-scope p,
+.task-scope small {
+  margin: 0;
+  color: var(--muted);
+}
+.task-scope textarea {
+  min-height: 64px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: 11px var(--mono);
+  resize: vertical;
+}
+.task-scope-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* A queued step that failed: what, where, and how to try again. */
+.queue-failure {
+  display: grid;
+  gap: 8px;
+  margin-top: 13px;
+  padding: 11px 13px;
+  border: 1px solid #e8c9bf;
+  border-radius: 5px;
+  background: #fdf6f3;
+}
+.queue-failure strong {
+  font-size: 12px;
+  font-weight: 550;
+  color: #7a2f1f;
+}
+.queue-failure p {
+  margin: 0;
+  font-size: 11px;
+  color: #5e6f64;
+}
+.queue-failure-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.queue-failure details summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--mint-ink);
+}
+.queue-failure dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px 10px;
+  margin: 8px 0;
+  font-size: 11px;
+}
+.queue-failure dt {
+  color: var(--muted);
+}
+.queue-failure dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.queue-failure pre {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 160px;
+  overflow: auto;
+  border-radius: 4px;
+  background: #f3f7f4;
+  font: 10px/1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
