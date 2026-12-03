@@ -17,6 +17,28 @@ session immediately. They do not become queued follow-ups. Stale, cancelled,
 wrong-task or wrong-run replies are refused. Secret answers are returned to the
 native session but redacted from persisted workspace history and renderer drafts.
 
+## Worker status, scope and failed follow-ups
+
+- **Status line.** The worker panel shows the last meaningful event, how long ago
+  it was and what happens next. It reads only recorded state. While a provider
+  reconnects (Codex reports a retry with its attempt; Claude Code reports an API
+  retry with its delay) the line shows the attempt and, when the provider gave a
+  delay, a countdown to the next retry. It clears on the next real progress.
+  A finished worker shows **Finished** (with **evidence ready** when context was
+  measured), whether a review is waiting or running, and **Open result**.
+- **Editable paths.** The task's source scope is listed next to **Start worker**
+  with **Edit scope**. On a stopped worker, **Edit scope and resume** saves the
+  paths and resumes the same task: nothing in the checkout is reset, and the
+  provider session continues when it is bound to the same harness, branch and
+  checkout. Scope cannot be changed while the worker runs.
+- **Failed follow-ups.** When a queued step pauses, each paused follow-up keeps a
+  `queueFailure` record: the task, its prerequisites, the operation that failed
+  (for example "reading assets/app.js for the worker"), the path and the raw
+  diagnostic, including a provider's JSON-RPC code such as -32603. The Queue tab
+  shows the sentence, **Retry this step** (`review:queue-retry`) and a **Details**
+  section with the raw text. Retrying puts the follow-up back in the queue with
+  its wording and attached notes unchanged.
+
 ## Permission modes
 
 Set a default once for each connected harness in **Workers → Default permissions**.

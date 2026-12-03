@@ -39,6 +39,8 @@ import {
   pathKey,
   exactRevisionSource,
   incompletePublication,
+  primaryGraphNeedsIndex,
+  PublishedGraphBehind,
   verifiedIndexRevision,
   waitForIndexPublication,
   waitForPeerIndex,
@@ -1065,20 +1067,30 @@ export class MemtraceEngine {
       // source certificate. Follow that publication without enqueueing a duplicate.
       // A published source view may be behind a peer's completed save. No
       // startup job will arrive for it: request ordinary incremental indexing.
+      // The same holds for a project folder whose finished graph missed files
+      // changed while its engine was stopped, on a first try or a retry.
       // index_directory arbitrates a concurrent writer, and its exact source
       // certificate is still mandatory before any worker can proceed.
       const catchUp =
-        !retryPublication &&
-        currentSourceNeedsIndex(revision, project, match.repo_id);
+        (!retryPublication &&
+          currentSourceNeedsIndex(revision, project, match.repo_id)) ||
+        (match.index_state === "current" &&
+          primaryGraphNeedsIndex(revision, project, match.repo_id));
       if (!catchUp && (!retryPublication || !incompletePublication(revision)))
-        return waitForPeerIndex(
-          this,
-          project,
-          { repo_id: match.repo_id, branch: project.branch },
-          match.repo_id,
-          update,
-          wait,
-        );
+        try {
+          return await waitForPeerIndex(
+            this,
+            project,
+            { repo_id: match.repo_id, branch: project.branch },
+            match.repo_id,
+            update,
+            wait,
+          );
+        } catch (error) {
+          // Startup finished without reading some changed files. Catch up below.
+          if (!(error instanceof PublishedGraphBehind)) throw error;
+          assertActive();
+        }
     }
     update("Reading the project structure and building its code graph…", {
       step: "reading",

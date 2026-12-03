@@ -51,6 +51,7 @@ import {
   sendElsewhereLabel,
   cardFileList,
 } from "../sharing-cards";
+import { WorkerStatusRow, TaskScope } from "./WorkerStatusRow";
 import { StoryTabBar, type StoryTab, type StoryTabItem } from "./StoryTabBar";
 import { isCodeReviewTask } from "../code-review-workflow";
 import { taskStatus, workflowFor } from "../planning/workflow";
@@ -1502,6 +1503,11 @@ export function WorkDetail({
                     }
                   />
                 </div>
+                <WorkerStatusRow
+                  task={task}
+                  waitingForInput={pendingInputs.length > 0}
+                  open={setTab}
+                />
                 <WorkerAssignment
                   task={task}
                   runtime={runtime}
@@ -1540,6 +1546,28 @@ export function WorkDetail({
                   />
                 )}
                 {tab !== "conversation" && startupProgress}
+                <TaskScope
+                  task={task}
+                  active={active}
+                  canResume={
+                    health.available &&
+                    !busy &&
+                    !requestedAt &&
+                    conflicts.length === 0 &&
+                    blockers.length === 0 &&
+                    !teamBlock &&
+                    connection.canStart
+                  }
+                  save={async (paths) => {
+                    try {
+                      await window.memcode.updateTask(task.id, { scope: paths });
+                    } catch (error) {
+                      notify(error instanceof Error ? error.message : String(error));
+                      throw error;
+                    }
+                  }}
+                  resume={run}
+                />
                 {active ? (
                   <button
                     className="button stop-worker"

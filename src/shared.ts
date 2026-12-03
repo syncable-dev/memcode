@@ -225,6 +225,8 @@ export interface Message {
   followupState?: "queued" | "paused" | "included" | "cancelled";
   queuedAt?: string;
   queueOrder?: number;
+  /** Why a paused follow-up stopped: the task, the step, the path and the raw diagnostic. */
+  queueFailure?: import("./queue-failure").QueueFailure;
 }
 export interface ChecklistItem {
   id: string;
@@ -339,6 +341,8 @@ export interface WorkItem extends TaskPlanningFields {
     measurements?: import("./measurements").WorkerMeasurements;
     checks?: import("./measurements").WorkerCheckResult;
     finishedSourceBinding?: string | null;
+    /** The provider lost its connection and the worker is trying again. Gone once it is back. */
+    reconnect?: { attempt: number; max?: number; at: string; nextAt?: string };
     /** The disagreement this worker stopped to wait on. It carries on when the person decides. */
     waitingOnDecision?: string;
     /** Code another worker is reshaping, which this one stopped to wait for. */
@@ -366,6 +370,11 @@ export interface Project {
   branch: string;
   /** Where new work starts, chosen by the person. Unset: worked out from the repository. */
   baseBranch?: string;
+  /**
+   * The project's build and test command, as its program and arguments. The PR sheet
+   * runs it, without a shell, on a pull request's proposed merge. Unset: nothing is built.
+   */
+  buildAndTestCommand?: string[];
   repoId?: string;
   analysis: "idle" | "connecting" | "indexing" | "ready" | "error";
   analysisNote?: string;
@@ -401,6 +410,8 @@ export interface Epic {
   tracker?: import("./tracker").TrackedItem;
   /** Why this shipped goal's checkout is still on disk, when MemCode had to keep it. */
   checkoutKept?: string;
+  /** A shipped branch's folder MemCode still has to tidy up, and can try again. */
+  cleanupPending?: import("./goal-standing").CleanupPending;
   /** Another goal merged code this goal uses, or dev moved under a Quick changes batch. */
   updateNeeded?: { reason: string; files: string[]; since: string };
   /** The base is merged into the branch here, and these files still conflict with it. */
@@ -499,6 +510,10 @@ export interface AppState {
   /** What each worker is changing right now, and what it changed lately. */
   fleetDeclarations?: import("./fleet").FleetDeclaration[];
   pullRequests?: import("./pull-request").EpicPullRequest[];
+  /** What GitHub last said about each goal's pull requests, for the Roadmap. */
+  pullRequestChecks?: import("./goal-standing").PullRequestCheck[];
+  /** Open goals that change the same files, and what the people chose about them. */
+  goalOverlaps?: import("./goal-overlap").GoalOverlapRecord[];
   fleetProposals?: FleetProposal[];
   qualitySnapshots: QualitySnapshot[];
   cycles: Cycle[];
@@ -858,6 +873,7 @@ export interface MemCodeAPI extends CodeReviewAPI {
     commentEdits?: Array<{ id: string; text: string }>,
   ): Promise<void>;
   cancelQueuedFollowup(taskId: string, messageId: string): Promise<void>;
+  retryQueuedFollowup(taskId: string, messageId: string): Promise<void>;
   storyCommentIdentity(): Promise<import("./story-comments").StoryAuthor>;
   addStoryComment(
     taskId: string,
@@ -1051,6 +1067,21 @@ export interface MemCodeAPI extends CodeReviewAPI {
   mergePullRequest(
     epicId: string,
   ): Promise<import("./pull-request").MergeResult>;
+  /**
+   * The PR sheet's checks before Merge: reads the PR's head and base, and starts the
+   * Memtrace PR review and the proposed merge when they are due.
+   */
+  mergeChecks(
+    epicId: string,
+    rerun?: import("./pull-request").PrCheckKind,
+  ): Promise<import("./pull-request").PrChecksView>;
+  /** Sends selected PR review findings to the tasks chosen for them. */
+  requestPullRequestFixes(
+    epicId: string,
+    fixes: import("./pull-request").PrFix[],
+  ): Promise<import("./pull-request").PrFixesResult>;
+  /** Saves the project's build and test command; an empty one clears it. */
+  setBuildCommand(projectId: string, command: string): Promise<string[]>;
   placeWork(
     projectId: string,
     request: string,
@@ -1074,6 +1105,37 @@ export interface MemCodeAPI extends CodeReviewAPI {
   }>;
   /** Takes an update that still conflicts out again. */
   undoGoalUpdate(epicId: string): Promise<void>;
+  /** What Git on this computer says about each open goal's branch. */
+  goalStandings(
+    projectId: string,
+    refresh?: boolean,
+  ): Promise<import("./goal-standing").GoalLocalFacts[]>;
+  /** Asks GitHub about the project's pull requests that are due a look, or all with force. */
+  checkGoalPullRequests(
+    projectId: string,
+    force?: boolean,
+  ): Promise<{ checked: number; unavailable?: string }>;
+  /** Opens the commit a goal's pull request merged as, on GitHub. */
+  openMergeCommit(epicId: string, number: number): Promise<void>;
+  /** Tidies up a shipped branch's folder again. Its merge and task records stay. */
+  retryGoalCleanup(epicId: string): Promise<{ done: boolean; reason?: string }>;
+  /** Open goals that change the same files; compared again first when `refresh` is set. */
+  goalOverlaps(
+    projectId: string,
+    refresh?: boolean,
+  ): Promise<import("./goal-overlap").GoalOverlapReport>;
+  /** Records a choice about two goals that change the same files, or takes it back. */
+  chooseGoalOverlap(input: {
+    projectId: string;
+    id: string;
+    choice: import("./goal-overlap").OverlapChoiceKind | "clear";
+    epicId?: string;
+  }): Promise<import("./goal-overlap").GoalOverlapReport>;
+  /** Merges both goals' pull requests onto their base in a temporary checkout. */
+  checkMergeOrder(input: {
+    projectId: string;
+    id: string;
+  }): Promise<import("./goal-overlap").GoalOverlapReport>;
   setHandoffAttribution(
     attribution: import("./handoff").HandoffAttribution,
   ): Promise<void>;

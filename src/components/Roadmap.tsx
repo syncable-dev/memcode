@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -7,10 +7,14 @@ import {
   ChevronRight,
   Flag,
   GitBranch,
+  GitMerge,
   GitPullRequest,
+  Laptop,
   Plus,
   RefreshCw,
+  RotateCw,
   Route,
+  TriangleAlert,
 } from "lucide-react";
 import type { Epic, Project, WorkItem } from "../shared";
 import { epicReadiness, type EpicPullRequest } from "../pull-request";
@@ -23,7 +27,17 @@ import {
   type RepositoryStatus,
 } from "../branches";
 import { WORKED_OUT } from "./BaseBranchPicker";
-import { keptCheckoutNotes } from "../shipped-goals";
+import { pendingCleanup, type PendingCleanup } from "../shipped-goals";
+import {
+  checkFor,
+  goalCounts,
+  goalLocation,
+  shippedPullRequest,
+  type GoalLocalFacts,
+  type GoalLocation,
+  type NeedsUpdate,
+  type PullRequestCheck,
+} from "../goal-standing";
 import {
   currentPullRequest,
   isOnBranch,
@@ -31,6 +45,7 @@ import {
 } from "../goal-work";
 import { Modal } from "./Dialogs";
 import { DeleteAction } from "./DeleteAction";
+import { GoalOverlap } from "./GoalOverlap";
 
 interface Props {
   project: Project;
@@ -43,6 +58,8 @@ interface Props {
   onCreateRequestConsumed?: () => void;
   onEpicCreated?: (epic: Epic) => void;
   pullRequests?: EpicPullRequest[];
+  /** What GitHub last said about the goals' pull requests. */
+  pullRequestChecks?: PullRequestCheck[];
   openPullRequest: (epicId: string) => void;
   /** The project's repository: where new goals branch from, and why. */
   repository?: RepositoryStatus;
@@ -70,6 +87,7 @@ export function Roadmap({
   onCreateRequestConsumed,
   onEpicCreated,
   pullRequests = [],
+  pullRequestChecks,
   openPullRequest,
   repository,
 }: Props) {
@@ -81,10 +99,41 @@ export function Roadmap({
   const [phase, setPhase] = useState("all");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [updating, setUpdating] = useState<string>();
+  const [tidying, setTidying] = useState<string>();
   const [conflicts, setConflicts] = useState<Record<string, string[]>>({});
   // A goal whose pull request merged has shipped; it leaves the active plan.
   const epics = allEpics.filter((epic) => !epic.closedAt);
-  const shipped = allEpics.length - epics.length;
+  const shippedGoals = allEpics
+    .filter((epic) => epic.closedAt)
+    .sort((a, b) => (b.closedAt ?? "").localeCompare(a.closedAt ?? ""));
+  const counts = goalCounts(allEpics);
+  const standings = useGoalStandings(
+    project,
+    standingsWatch(epics, tasks, pullRequests),
+  );
+  const openPullRequestPage = (epic: Epic, url: string) =>
+    void window.memcode
+      .openPullRequest(epic.id, url)
+      .catch((error: Error) => notify(error.message));
+  const openMergeCommit = (epic: Epic, number: number) =>
+    void window.memcode
+      .openMergeCommit(epic.id, number)
+      .catch((error: Error) => notify(error.message));
+  const retryCleanup = async (epic: Epic) => {
+    setTidying(epic.id);
+    try {
+      const result = await window.memcode.retryGoalCleanup(epic.id);
+      notify(
+        result.done
+          ? `Tidied up “${epic.title}”. Its merge and task records are kept.`
+          : `“${epic.title}” still needs tidying up. ${result.reason ?? ""}`.trim(),
+      );
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setTidying(undefined);
+    }
+  };
   const updateFromBase = async (epic: Epic) => {
     setUpdating(epic.id);
     try {
@@ -94,13 +143,14 @@ export function Roadmap({
       if (!result.conflicts?.length)
         notify(
           result.merged
-            ? `Updated “${epic.title}” from ${base}. Its code context refreshes in about a minute.`
+            ? `Brought ${base} into “${epic.title}”. Its code context refreshes in about a minute.`
             : `“${epic.title}” already has the latest ${base}.`,
         );
     } catch (error) {
       notify((error as Error).message);
     } finally {
       setUpdating(undefined);
+      standings.reread();
     }
   };
   const resolveConflicts = async (epic: Epic) => {
@@ -144,7 +194,9 @@ export function Roadmap({
             THE BUILD, IN VIEW
           </span>
           <h2>
-            {epics.length} {epics.length === 1 ? "goal" : "goals"}. <em>One direction.</em>
+            {counted(counts.open, "open goal")}
+            <span className="roadmap-summary-dot">·</span>
+            <em>{counts.shipped} shipped</em>
           </h2>
           <p>
             {done} of {tasks.length} tasks complete<span>·</span>
@@ -258,6 +310,24 @@ export function Roadmap({
                     const pullRequest = currentPullRequest(pullRequests, epic);
                     const merged = mergedPullRequests(pullRequests, epic);
                     const unfolded = expanded.has(epic.id);
+                    const started = stories.some(
+                      (task) =>
+                        isOnBranch(task, epic) ||
+                        (!!task.run.startedAt && !task.run.branch),
+                    );
+                    const target = epic.baseBranch ?? base;
+                    const location = goalLocation({
+                      epic,
+                      target,
+                      started: !!epic.branch && started,
+                      local: standings.local[epic.id],
+                      pullRequest,
+                      check: checkFor(pullRequestChecks, pullRequest),
+                      readiness,
+                      quickChanges: isQuickChanges(epic),
+                    });
+                    const next = location.next;
+                    const cleanup = pendingCleanup(epic);
                     return (
                       <article
                         className={
@@ -292,7 +362,7 @@ export function Roadmap({
                           </Select>
                           <EpicState
                             allDone={allDone}
-                            updateNeeded={epic.updateNeeded?.reason}
+                            needsUpdate={location.needsUpdate}
                             pullRequest={!!pullRequest}
                             ready={readiness.isReady}
                             working={working > 0 || readiness.total > 0 || completed > 0}
@@ -329,11 +399,14 @@ export function Roadmap({
                             onBranch={readiness.total}
                             notStarted={readiness.waiting}
                             unfolded={unfolded}
-                            open={(url) =>
-                              void window.memcode
-                                .openPullRequest(epic.id, url)
-                                .catch((error: Error) => notify(error.message))
-                            }
+                            open={(url) => openPullRequestPage(epic, url)}
+                          />
+                        )}
+                        {cleanup && (
+                          <CleanupNote
+                            cleanup={cleanup}
+                            busy={tidying === epic.id}
+                            retry={() => void retryCleanup(epic)}
                           />
                         )}
                         <GoalConflicts
@@ -348,22 +421,30 @@ export function Roadmap({
                               .catch((error: Error) => notify(error.message))
                           }
                         />
+                        <GoalOverlap epic={epic} epics={allEpics} tasks={tasks} pullRequests={pullRequests} notify={notify} />
                         {repository && (
                           <GoalBranchRow
-                            standing={goalBranchStanding(
-                              epic,
-                              stories.some(
-                                (task) =>
-                                  isOnBranch(task, epic) ||
-                                  (!!task.run.startedAt && !task.run.branch),
-                              ),
-                              base,
-                            )}
+                            standing={goalBranchStanding(epic, started, base)}
                             base={base}
                             branches={
                               isQuickChanges(epic) ? [] : repository.branches
                             }
                             chooseStart={(value) => chooseGoalStart(epic, value)}
+                          />
+                        )}
+                        {standings.enabled && (
+                          <GoalWhere
+                            location={location}
+                            refreshing={standings.busy}
+                            unavailable={standings.unavailable}
+                            refresh={standings.refresh}
+                            openGitHub={(url) => openPullRequestPage(epic, url)}
+                            nextBusy={updating === epic.id}
+                            onNext={() =>
+                              next.kind === "bring-in"
+                                ? void updateFromBase(epic)
+                                : openPullRequest(epic.id)
+                            }
                           />
                         )}
                         <div className="epic-card-actions">
@@ -375,7 +456,9 @@ export function Roadmap({
                             <Plus size={12} />
                             Add task
                           </button>
-                          {epic.updateNeeded && !epic.resolving && (
+                          {epic.updateNeeded &&
+                            !epic.resolving &&
+                            !(standings.enabled && next.kind === "bring-in") && (
                             <button
                               className="epic-update"
                               disabled={updating === epic.id || readiness.active > 0}
@@ -391,10 +474,11 @@ export function Roadmap({
                               ) : (
                                 <RefreshCw size={12} />
                               )}
-                              Update from {epic.baseBranch ?? "dev"}
+                              Bring {epic.baseBranch ?? "dev"} into this goal
                             </button>
                           )}
-                          {(pullRequest || readiness.ready > 0) && (
+                          {(pullRequest || readiness.ready > 0) &&
+                            !(standings.enabled && next.kind === "pull-request") && (
                             <button
                               className={
                                 readiness.isReady && !pullRequest
@@ -469,19 +553,40 @@ export function Roadmap({
             );
           })
       )}
+      {shippedGoals.length > 0 && (
+        <section className="roadmap-phase roadmap-shipped">
+          <header>
+            <span className="phase-number">
+              <GitMerge size={11} aria-hidden="true" />
+            </span>
+            <h3>Shipped</h3>
+            <span>Merged through a pull request</span>
+            <i />
+          </header>
+          <div className="epic-grid">
+            {shippedGoals.map((epic) => (
+              <ShippedGoalCard
+                key={epic.id}
+                epic={epic}
+                shipped={shippedPullRequest(pullRequests, pullRequestChecks, epic)}
+                tasks={tasks.filter((task) => task.epicId === epic.id).length}
+                cleanup={pendingCleanup(epic)}
+                tidying={tidying === epic.id}
+                retry={() => void retryCleanup(epic)}
+                openPullRequest={(url) => openPullRequestPage(epic, url)}
+                openMergeCommit={(number) => openMergeCommit(epic, number)}
+                checking={standings.enabled ? standings : undefined}
+              />
+            ))}
+          </div>
+        </section>
+      )}
       {epics.length > 0 && (
         <div className="roadmap-footnote">
           <GitBranch size={12} />
           <span>
             Tasks carry the brief, runbook, model route and worker result.
             Prerequisites keep the order explicit.
-            {shipped > 0 &&
-              ` ${shipped} ${shipped === 1 ? "goal has" : "goals have"} shipped.`}
-            {keptCheckoutNotes(allEpics).map((note) => (
-              <small className="roadmap-kept-checkout" key={note}>
-                {note}
-              </small>
-            ))}
           </span>
         </div>
       )}
@@ -593,13 +698,14 @@ function NewEpic({
 
 function EpicState({
   allDone,
-  updateNeeded,
+  needsUpdate,
   pullRequest,
   ready,
   working,
 }: {
   allDone: boolean;
-  updateNeeded?: string;
+  /** Only while it is true, saying which kind. */
+  needsUpdate?: NeedsUpdate;
   pullRequest: boolean;
   ready: boolean;
   working: boolean;
@@ -611,10 +717,10 @@ function EpicState({
         Complete
       </span>
     );
-  if (updateNeeded)
+  if (needsUpdate)
     return (
-      <span className="epic-state needs-update" title={updateNeeded}>
-        Needs update
+      <span className="epic-state needs-update" title={needsUpdate.detail}>
+        {needsUpdate.label}
       </span>
     );
   if (pullRequest)
@@ -746,6 +852,328 @@ function GoalProgress({
 
 const counted = (count: number, what: string) =>
   `${count} ${what}${count === 1 ? "" : "s"}`;
+
+interface StandingsView {
+  /** The project has a folder of its own: there is something to read. */
+  enabled: boolean;
+  local: Record<string, GoalLocalFacts>;
+  busy: boolean;
+  /** Why GitHub couldn't be asked, such as a missing GitHub CLI. */
+  unavailable?: string;
+  /** Reads Git again and asks GitHub about every pull request. */
+  refresh: () => void;
+  /** Reads Git again. */
+  reread: () => void;
+}
+
+/** What changes where a goal's code is: its branch, its tasks' runs, its pull requests. */
+function standingsWatch(
+  epics: Epic[],
+  tasks: WorkItem[],
+  pullRequests: EpicPullRequest[],
+): string {
+  return JSON.stringify([
+    epics.map((epic) => [epic.id, epic.branch, epic.resolving?.since, epic.baseRevision]),
+    tasks.map((task) => [task.id, task.stage, task.run.state, task.run.finishedAt]),
+    pullRequests.map((item) => [item.epicId, item.number, item.state, item.pushedAt]),
+  ]);
+}
+
+/**
+ * Git is read when the Roadmap opens and when its goals' work moves; GitHub is asked
+ * once on open, only about pull requests due a look, and again on Refresh.
+ */
+function useGoalStandings(project: Project, watch: string): StandingsView {
+  const enabled = !!project.path && !project.example;
+  const [local, setLocal] = useState<Record<string, GoalLocalFacts>>({});
+  const [busy, setBusy] = useState(false);
+  const [unavailable, setUnavailable] = useState<string>();
+  const read = useCallback(
+    (refresh: boolean) =>
+      window.memcode
+        .goalStandings(project.id, refresh)
+        .then((facts) =>
+          setLocal(Object.fromEntries(facts.map((item) => [item.epicId, item]))),
+        )
+        .catch(() => undefined),
+    [project.id],
+  );
+  const check = useCallback(
+    async (force: boolean) => {
+      setBusy(true);
+      try {
+        const result = await window.memcode.checkGoalPullRequests(project.id, force);
+        setUnavailable(result.unavailable);
+      } catch {
+        // What GitHub said before stays on the cards.
+      } finally {
+        await read(true);
+        setBusy(false);
+      }
+    },
+    [project.id, read],
+  );
+  useEffect(() => {
+    if (enabled) void check(false);
+  }, [enabled, check]);
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = setTimeout(() => void read(true), 800);
+    return () => clearTimeout(timer);
+  }, [enabled, read, watch]);
+  return {
+    enabled,
+    local,
+    busy,
+    unavailable,
+    refresh: () => void check(true),
+    reread: () => void read(true),
+  };
+}
+
+/** Where a goal's code is: on this computer, on GitHub, and the one thing to do next. */
+function GoalWhere({
+  location,
+  refreshing,
+  unavailable,
+  refresh,
+  openGitHub,
+  nextBusy,
+  onNext,
+}: {
+  location: GoalLocation;
+  refreshing: boolean;
+  unavailable?: string;
+  refresh: () => void;
+  openGitHub: (url: string) => void;
+  nextBusy: boolean;
+  onNext: () => void;
+}) {
+  const { computer, github, next } = location;
+  return (
+    <div className="epic-where">
+      <button
+        className="epic-where-refresh"
+        disabled={refreshing}
+        title={unavailable ?? "Check this computer and GitHub again"}
+        aria-label="Check where the code is again"
+        onClick={refresh}
+      >
+        {refreshing ? <Spinner size={10} /> : <RefreshCw size={10} />}
+      </button>
+      <div className="epic-where-row">
+        <span>
+          <Laptop size={11} aria-hidden="true" />
+          This computer
+        </span>
+        <p>
+          {computer.map((line) => (
+            <span key={line.text} className={line.tone ?? ""}>
+              {line.text}
+            </span>
+          ))}
+        </p>
+      </div>
+      <div className="epic-where-row">
+        <span>
+          <GitPullRequest size={11} aria-hidden="true" />
+          GitHub
+        </span>
+        <p>
+          {github.url ? (
+            <button
+              className={github.tone ?? ""}
+              title="Open the pull request on GitHub"
+              onClick={() => openGitHub(github.url!)}
+            >
+              {github.text}
+              <ArrowUpRight size={10} aria-hidden="true" />
+            </button>
+          ) : (
+            <span className={github.tone ?? ""} title={github.unknown ? unavailable : undefined}>
+              {github.text}
+            </span>
+          )}
+        </p>
+      </div>
+      {next.kind !== "none" && (
+        <div className="epic-where-next">
+          <span>Next</span>
+          {next.kind === "wait" ? (
+            <p>{next.label}</p>
+          ) : (
+            <button
+              className={next.kind === "bring-in" ? "bring-in" : ""}
+              disabled={nextBusy}
+              onClick={onNext}
+            >
+              {nextBusy ? (
+                <Spinner size={11} />
+              ) : next.kind === "bring-in" ? (
+                <RefreshCw size={11} />
+              ) : (
+                <GitPullRequest size={11} />
+              )}
+              {next.label}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A shipped branch's folder is still on this computer: what is left, a retry and the
+ * raw error. The merge stands, and a retry keeps the task records.
+ */
+function CleanupNote({
+  cleanup,
+  busy,
+  retry,
+}: {
+  cleanup: PendingCleanup;
+  busy: boolean;
+  retry: () => void;
+}) {
+  const [details, setDetails] = useState(false);
+  return (
+    <div className="epic-cleanup">
+      <p>
+        <TriangleAlert size={11} aria-hidden="true" />
+        <span>
+          <strong>Local cleanup pending.</strong> {cleanup.reason} The merge and the
+          task records are safe.
+        </span>
+      </p>
+      <div>
+        <button disabled={busy} onClick={retry}>
+          {busy ? <Spinner size={10} /> : <RotateCw size={10} />}
+          Retry
+        </button>
+        {cleanup.detail && (
+          <button aria-expanded={details} onClick={() => setDetails((open) => !open)}>
+            {details ? "Hide details" : "Details"}
+          </button>
+        )}
+      </div>
+      {details && cleanup.detail && <pre>{cleanup.detail}</pre>}
+    </div>
+  );
+}
+
+/** A goal that shipped: the pull request it merged with, and anything left to tidy up. */
+function ShippedGoalCard({
+  epic,
+  shipped,
+  tasks,
+  cleanup,
+  tidying,
+  retry,
+  openPullRequest,
+  openMergeCommit,
+  checking,
+}: {
+  epic: Epic;
+  shipped: ReturnType<typeof shippedPullRequest>;
+  tasks: number;
+  cleanup?: PendingCleanup;
+  tidying: boolean;
+  retry: () => void;
+  openPullRequest: (url: string) => void;
+  openMergeCommit: (number: number) => void;
+  checking?: StandingsView;
+}) {
+  const { pullRequest, mergeCommit } = shipped;
+  const number = pullRequest?.number;
+  const url = number ? pullRequest?.url : undefined;
+  return (
+    <article className={"epic-card shipped " + epic.color}>
+      <div className="epic-card-top">
+        <span className={"epic-symbol " + epic.color}>
+          <Flag size={16} />
+        </span>
+        <span className="epic-identifier">{epic.identifier}</span>
+        {url ? (
+          <button
+            className="epic-state shipped"
+            title="Open the pull request on GitHub"
+            onClick={() => openPullRequest(url)}
+          >
+            <GitMerge size={10} aria-hidden="true" />
+            Shipped · PR #{number}
+            <ArrowUpRight size={10} aria-hidden="true" />
+          </button>
+        ) : (
+          <span className="epic-state shipped">
+            <Check size={10} aria-hidden="true" />
+            Shipped
+          </span>
+        )}
+      </div>
+      <div className="epic-title shipped">
+        <h3>{epic.title}</h3>
+      </div>
+      <div className="epic-where">
+        <div className="epic-where-row">
+          <span>
+            <GitPullRequest size={11} aria-hidden="true" />
+            GitHub
+          </span>
+          <p>
+            <span className="ok">
+              {pullRequest
+                ? `Merged into ${pullRequest.base}${number ? ` in PR #${number}` : ""}`
+                : "Goal shipped"}
+            </span>
+            {number &&
+              (mergeCommit ? (
+                <button
+                  title={`Open merge commit ${mergeCommit} on GitHub`}
+                  onClick={() => openMergeCommit(number)}
+                >
+                  <code>{mergeCommit.slice(0, 7)}</code>
+                  <ArrowUpRight size={10} aria-hidden="true" />
+                </button>
+              ) : checking ? (
+                <button
+                  className="muted"
+                  disabled={checking.busy}
+                  title={checking.unavailable ?? "Ask GitHub for the merge commit"}
+                  onClick={checking.refresh}
+                >
+                  Merge commit not checked yet
+                  {checking.busy ? <Spinner size={9} /> : <RefreshCw size={9} />}
+                </button>
+              ) : null)}
+          </p>
+        </div>
+        <div className="epic-where-row">
+          <span>
+            <Laptop size={11} aria-hidden="true" />
+            This computer
+          </span>
+          <p>
+            <span className={cleanup ? "warn" : "ok"}>
+              {cleanup ? "Goal shipped · local cleanup pending" : "Goal shipped"}
+            </span>
+            <span className="muted">{counted(pullRequest?.tasks ?? tasks, "task")}</span>
+          </p>
+        </div>
+        {url && (
+          <div className="epic-where-next">
+            <span>Next</span>
+            <button onClick={() => openPullRequest(url)}>
+              <GitPullRequest size={11} aria-hidden="true" />
+              View merged changes
+            </button>
+          </div>
+        )}
+      </div>
+      {cleanup && <CleanupNote cleanup={cleanup} busy={tidying} retry={retry} />}
+    </article>
+  );
+}
 
 /**
  * Where a goal's work goes, on its card: the branch its workers use; or, before its

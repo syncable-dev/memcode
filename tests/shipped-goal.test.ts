@@ -8,9 +8,22 @@ import type { AppState, Epic, WorkItem } from "../src/shared";
 import { git } from "../runtime/local";
 import {
   retireShippedGoal,
+  retryShippedGoalCleanup,
   type GoalHistoryRequest,
   type HistoryCounts,
 } from "../runtime/shipped-goal";
+import { FILE_IN_USE } from "../src/shipped-goals";
+
+/** Windows keeps refusing: a folder in the checkout is held open and can't be read either. */
+const heldOpen = {
+  retryDelaysMs: [0],
+  rename: async () => {
+    throw Object.assign(new Error("EPERM: operation not permitted, rename 'a' -> 'b'"), { code: "EPERM" });
+  },
+  copy: async () => {
+    throw Object.assign(new Error("EBUSY: resource busy or locked, copyfile 'a' -> 'b'"), { code: "EBUSY" });
+  },
+};
 
 const COUNTS: HistoryCounts = { episodes: 3, fleet_records: 1, nodes: 5, edges: 2 };
 
@@ -152,4 +165,94 @@ test("a goal that worked in the project folder itself has no checkout to remove"
   assert.equal(outcome.kind, "kept");
   assert.ok(await exists(goal.project));
   assert.equal(goal.calls.length, 0);
+});
+
+test("a records folder Windows won't let go of leaves the cleanup pending, not the merge", async (t) => {
+  const goal = await shippedGoal(t);
+
+  const outcome = await retireShippedGoal(goal.state, goal.goal, "dev", {
+    ...goal.deps,
+    moveRecords: heldOpen,
+  });
+
+  assert.equal(outcome.kind, "kept");
+  assert.equal((outcome as { reason: string }).reason, FILE_IN_USE);
+  assert.match((outcome as { detail?: string }).detail ?? "", /EBUSY/);
+  const pending = goal.goal.cleanupPending!;
+  assert.equal(pending.reason, FILE_IN_USE);
+  assert.equal(pending.branch, "feat/export");
+  assert.equal(pending.mergedInto, "dev");
+  assert.equal(pending.imported, true, "the history went into the project's index");
+  assert.equal(pending.attempts, 1);
+  assert.equal(goal.goal.closedAt, "2026-11-23T10:00:00Z", "the goal stays shipped");
+  assert.equal(goal.task.run.records, undefined);
+  assert.ok(await exists(join(goal.checkout, ".memcode", "workers", "task-1", "fleet-activity.jsonl")));
+});
+
+test("a retry finishes the cleanup, keeps the records and doesn't import the history twice", async (t) => {
+  const goal = await shippedGoal(t);
+  await retireShippedGoal(goal.state, goal.goal, "dev", { ...goal.deps, moveRecords: heldOpen });
+  goal.goal.checkoutKept = goal.goal.cleanupPending!.reason;
+  const imports = goal.calls.length;
+
+  const outcome = await retryShippedGoalCleanup(goal.state, goal.goal.id, goal.deps);
+
+  assert.equal(outcome.kind, "removed");
+  assert.equal(goal.calls.length, imports, "the history was imported once");
+  assert.equal(goal.goal.cleanupPending, undefined);
+  assert.equal(goal.goal.checkoutKept, undefined);
+  assert.equal(goal.goal.closedAt, "2026-11-23T10:00:00Z");
+  assert.equal(await exists(goal.checkout), false);
+  assert.ok(await exists(join(goal.task.run.records!, "fleet-activity.jsonl")));
+});
+
+test("a retry that still can't move the records counts the attempt and keeps everything", async (t) => {
+  const goal = await shippedGoal(t);
+  const held = { ...goal.deps, moveRecords: heldOpen };
+  await retireShippedGoal(goal.state, goal.goal, "dev", held);
+
+  const outcome = await retryShippedGoalCleanup(goal.state, goal.goal.id, held);
+
+  assert.equal(outcome.kind, "kept");
+  assert.equal(goal.goal.cleanupPending?.attempts, 2);
+  assert.equal(goal.goal.checkoutKept, FILE_IN_USE);
+  assert.ok(await exists(join(goal.checkout, ".memcode", "workers", "task-1", "fleet-activity.jsonl")));
+});
+
+test("a checkout an earlier MemCode kept over a refused rename can be tidied up", async (t) => {
+  const goal = await shippedGoal(t);
+  // MemCode 0.4.0-beta.28 kept only the error, after the history import.
+  goal.goal.checkoutKept =
+    "EPERM: operation not permitted, rename 'C:\data\epic-checkouts\goal-1\.memcode\workers\task-1' -> 'C:\data\goal-records\task-1'";
+  goal.state.pullRequests = [
+    {
+      epicId: "goal-1",
+      branch: "feat/export",
+      base: "dev",
+      number: 1,
+      url: "https://github.com/acme/app/pull/1",
+      state: "merged",
+      createdAt: "2026-11-23T09:00:00Z",
+      updatedAt: "2026-11-23T10:00:00Z",
+    },
+  ];
+
+  const outcome = await retryShippedGoalCleanup(goal.state, goal.goal.id, goal.deps);
+
+  assert.equal(outcome.kind, "removed");
+  assert.equal(goal.calls.length, 0, "its history was imported before the rename was refused");
+  assert.equal(goal.goal.checkoutKept, undefined);
+  assert.equal(await exists(goal.checkout), false);
+  assert.ok(await exists(join(goal.task.run.records!, "fleet-activity.jsonl")));
+});
+
+test("a checkout removed by hand since is only forgotten by Git", async (t) => {
+  const goal = await shippedGoal(t);
+  await retireShippedGoal(goal.state, goal.goal, "dev", { ...goal.deps, moveRecords: heldOpen });
+  await git(goal.project, ["worktree", "remove", "--force", goal.checkout]);
+
+  const outcome = await retryShippedGoalCleanup(goal.state, goal.goal.id, goal.deps);
+
+  assert.equal(outcome.kind, "removed");
+  assert.equal(goal.goal.cleanupPending, undefined);
 });

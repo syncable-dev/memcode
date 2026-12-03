@@ -121,6 +121,64 @@ test("peer-save catch-up never applies to primary history, another checkout or a
   ]) assert.equal(currentSourceNeedsIndex({...savedPeerRevision, ...patch}, current, project.repoId!), false, JSON.stringify(patch));
 });
 
+// The shape Memtrace reported for murmur after a pull while MemCode was closed:
+// a finished graph that still held the old Cargo.toml, with no job running.
+const primaryBehind = {
+  ...verified,
+  ready: false,
+  status: "partial",
+  default_branch_matches: true,
+  ambiguous_indexed_files: false,
+  retry_query_group: false,
+  mismatched_files: 1,
+  mismatched_paths: ["Cargo.toml"],
+  source_file_count: 44,
+  indexed_file_count: 44,
+};
+
+test("a project graph that finished behind its checkout gets one incremental catch-up, on a first try and on a retry", async () => {
+  for (const previous of [
+    undefined,
+    "Memtrace's startup graph has not finished verifying this checkout and branch. Retry to follow its publication; no duplicate index was queued.",
+  ]) {
+    const selected = previous
+      ? ({ ...project, analysis: "error", analysisNote: previous } as Project)
+      : project;
+    const f = fixture([repository], verified);
+    const original = f.engine.call;
+    let reads = 0;
+    f.engine.call = async (p, name, args) => {
+      if (name === "get_query_revision" && ++reads === 1) return primaryBehind;
+      return original(p, name, args);
+    };
+    assert.equal(await f.engine.analyze(selected, () => {}), project.repoId);
+    assert.deepEqual(
+      f.calls.filter((call) => call.name === "index_directory").map((call) => call.args),
+      [{ path: project.path, repo_id: project.repoId, incremental: true, skip_embed: false, branch: project.branch }],
+      previous ? "retry" : "first try",
+    );
+    assert.equal(reads, 2, "the catch-up must still be followed by a verified source boundary");
+  }
+});
+
+test("a project graph still being caught up by its startup waits instead of queueing", async () => {
+  const f = fixture([{ ...repository, index_state: "catching_up" }], verified);
+  const original = f.engine.call;
+  let reads = 0;
+  f.engine.call = async (p, name, args) => {
+    if (name === "list_jobs")
+      return { jobs: [{ id: "startup", repo_id: project.repoId, status: "running" }] };
+    if (name === "get_query_revision") return ++reads >= 3 ? verified : primaryBehind;
+    return original(p, name, args);
+  };
+  try {
+    assert.equal(await f.engine.analyze(project, () => {}), project.repoId);
+    assert.equal(f.calls.some((call) => call.name === "index_directory"), false);
+  } finally {
+    await f.engine.close();
+  }
+});
+
 for (const [shape, rows] of [
   ["array", [repository]],
   ["repos", { repos: [repository] }],

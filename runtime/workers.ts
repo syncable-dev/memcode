@@ -14,6 +14,7 @@ import type {
   FleetConflict,
 } from "../src/shared";
 import { isActive, pendingPrerequisites } from "../src/domain";
+import { describeQueueFailure, type QueueStage } from "../src/queue-failure";
 import { decisionInstruction, freedInstruction } from "../src/fleet";
 import { codexDefaultModel, cursorDefaultModel, harnessNames } from "../src/shared";
 import { childEnv, findCommand, git, now, exists, within } from "./local";
@@ -448,7 +449,7 @@ export class WorkerManager {
               conflict.status === "open" && conflict.taskIds.includes(task.id),
           )
         ) {
-          settleFollowupQueue(task, "paused");
+          this.pauseQueue(task, "Another worker is working on the same code and the workers disagree. Decide that first.", "start");
           void this.changed();
           continue;
         }
@@ -463,7 +464,7 @@ export class WorkerManager {
           (item) => item.id === task.projectId,
         );
         if (!project) {
-          settleFollowupQueue(task, "paused");
+          this.pauseQueue(task, "The project this task belongs to is no longer available.", "start");
           void this.changed();
           continue;
         }
@@ -471,7 +472,7 @@ export class WorkerManager {
         this.startingQueued.add(task.id);
         void this.start(task, project)
           .catch(async (error) => {
-            if (settleFollowupQueue(task, "paused")) {
+            if (this.pauseQueue(task, error, "start")) {
               this.message(
                 task,
                 "system",
@@ -486,6 +487,24 @@ export class WorkerManager {
           });
       }
     });
+  }
+  /** Pause the queue and keep, on each follow-up, what failed and where. */
+  private pauseQueue(task: WorkItem, error: unknown, stage: QueueStage): boolean {
+    const tasks = this.state().tasks;
+    return settleFollowupQueue(
+      task,
+      "paused",
+      describeQueueFailure({
+        task,
+        error,
+        stage,
+        workspace: task.run.workspace,
+        prerequisites: (task.dependsOn ?? []).flatMap((id) => {
+          const title = tasks.find((item) => item.id === id)?.title;
+          return title ? [title] : [];
+        }),
+      }),
+    );
   }
   private message(task: WorkItem, role: Message["role"], text: string): void {
     if (
@@ -1270,6 +1289,25 @@ export class WorkerManager {
           saveEvent();
           return;
         }
+        if (event.type === "retry") {
+          const at = now();
+          task.run.reconnect = {
+            attempt: event.attempt,
+            ...(event.max ? { max: event.max } : {}),
+            at,
+            ...(event.delayMs
+              ? { nextAt: new Date(Date.parse(at) + event.delayMs).toISOString() }
+              : {}),
+          };
+          saveEvent();
+          return;
+        }
+        // Any real progress means the connection is back.
+        if (
+          task.run.reconnect &&
+          (event.type === "message" || event.type === "activity" || event.type === "session")
+        )
+          task.run.reconnect = undefined;
         if (event.type === "commands") {
           task.run.slashCommands = event.names;
           saveEvent();
@@ -1376,6 +1414,7 @@ export class WorkerManager {
       this.children.set(task.id, entry);
       this.preparations.delete(task.id);
       task.run.state = "running";
+      task.run.reconnect = undefined;
       task.stage = "working";
       try {
         telemetryAttempt = this.telemetry?.prepare
@@ -1425,6 +1464,7 @@ export class WorkerManager {
               : "finished";
           task.run.exitCode = code ?? undefined;
           task.run.finishedAt = now();
+          task.run.reconnect = undefined;
           if (error || (!stopped && code !== 0))
             task.run.error =
               error?.message || stderr || `Harness exited with code ${code}`;
@@ -1479,7 +1519,14 @@ export class WorkerManager {
             task.run.state === "blocked" ||
             cleanupFailed
           )
-            settleFollowupQueue(task, "paused");
+            this.pauseQueue(
+              task,
+              task.run.error ??
+                (cleanupFailed
+                  ? "Collecting the worker’s result needs attention."
+                  : "The worker needs attention."),
+              task.run.state === "failed" ? "run" : "collect",
+            );
           this.message(
             task,
             "system",
@@ -1503,9 +1550,10 @@ export class WorkerManager {
         } catch (failure) {
           task.run.state = task.run.state === "stopping" ? "stopped" : "failed";
           task.run.finishedAt = now();
+          task.run.reconnect = undefined;
           task.run.error = `Result collection needs attention: ${(failure as Error).message}`;
           task.stage = "review";
-          settleFollowupQueue(task, "paused");
+          this.pauseQueue(task, failure, "collect");
           this.message(task, "system", task.run.error);
           await this.changed().catch(() => {});
         } finally {
@@ -1569,12 +1617,13 @@ export class WorkerManager {
             ? "stopped"
             : "failed";
       task.run.finishedAt = now();
+      task.run.reconnect = undefined;
       task.run.error = cancelled ? undefined : (error as Error).message;
       if (cancelled || error instanceof FleetBlocked)
         task.stage = task.run.workspace ? "review" : "planned";
       await this.fleet.release(project, task).catch(() => {});
       await releaseTeamClaim().catch(() => {});
-      settleFollowupQueue(task, "paused");
+      this.pauseQueue(task, error, "prepare");
       this.message(task, "system", (error as Error).message);
       await this.changed();
       this.dispatchQueued();

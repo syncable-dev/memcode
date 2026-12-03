@@ -910,15 +910,15 @@ function GoalsPreview() {
         <div>
           <strong>Nothing leaves without your click</strong>
           <p>
-            Commit, push, pull request, merge and Update from dev each list
-            their steps before they run.
+            Commit, push, pull request, merge and Bring dev into this goal each
+            list their steps before they run.
           </p>
         </div>
       </div>
       <Row className="guide-preview-footnote">
         <GitBranch size={13} />
         A goal merges <ArrowRight size={12} /> Goals sharing its files show
-        Needs update <ArrowRight size={12} /> Update from dev
+        Needs update <ArrowRight size={12} /> Bring dev into this goal
       </Row>
     </>
   );
