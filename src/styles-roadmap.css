@@ -1432,3 +1432,47 @@ button.epic-state.shipped:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* The card's one status. A goal with a pull request to review opens it. */
+.epic-state {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: #eef3ea;
+  font: inherit;
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+button.epic-state {
+  cursor: pointer;
+}
+button.epic-state:hover {
+  filter: brightness(0.96);
+}
+.epic-state.muted {
+  color: #687d6e;
+}
+.epic-state.ok {
+  background: #e3f5ee;
+  color: #0d7f70;
+  font-weight: 600;
+}
+.epic-state.warn {
+  background: #fbf0d9;
+  color: #8a5d0e;
+  font-weight: 600;
+}
+.epic-state.danger {
+  background: #fbe5e1;
+  color: #a7392c;
+  font-weight: 600;
+}
+.epic-state.shipped {
+  background: #e3f3e9;
+}
+.epic-shipped-line {
+  margin: 6px 0 0;
+  color: #687d6e;
+  font-size: 11px;
+}

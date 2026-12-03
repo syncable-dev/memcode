@@ -2017,3 +2017,20 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* A drawer: the dialog slides in from the right and the page stays beside it. */
+.modal-backdrop.side {
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+  backdrop-filter: none;
+  background: #0a1b1226;
+}
+.modal.side {
+  width: min(780px, calc(100vw - 120px));
+  max-width: none;
+  max-height: none;
+  height: 100%;
+  border-radius: 0;
+  border-width: 0 0 0 1px;
+}

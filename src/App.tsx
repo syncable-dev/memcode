@@ -58,7 +58,7 @@ import { WorkDetail } from "./components/WorkDetail";
 import { issuesGoTo } from "./components/TrackedIssue";
 import { Roadmap } from "./components/Roadmap";
 import { BaseBranchPicker } from "./components/BaseBranchPicker";
-import { PullRequestSheet } from "./components/PullRequest";
+import { AcceptanceDrawer } from "./components/AcceptanceDrawer";
 import { NewWork } from "./components/NewWork";
 import { Inbox } from "./components/Inbox";
 import { attachReport } from "./report-attachments";
@@ -229,7 +229,8 @@ export function App() {
     null,
   );
   const [storyEpic, setStoryEpic] = useState<string | undefined>();
-  const [pullRequestEpic, setPullRequestEpic] = useState<string>();
+  // The goal being accepted: its pull request in a drawer over the current view.
+  const [acceptanceEpic, setAcceptanceEpic] = useState<string>();
   /** More options for a new task, with what was written and attached before. */
   const [detailedTask, setDetailedTask] = useState<{
     request: string;
@@ -485,6 +486,11 @@ export function App() {
     setSelectedArtifact(null);
     setSelectedId(task.id);
     setDialog(null);
+  };
+  const openAcceptance = (epicId: string) => {
+    setSelectedId(null);
+    setDialog(null);
+    setAcceptanceEpic(epicId);
   };
   const create = (epicId?: string, parentId?: string, statusId?: string) => {
     setDetailedTask(null);
@@ -1148,7 +1154,8 @@ export function App() {
               onCreateRequestConsumed={() => setCreateEpicRequest(0)}
               pullRequests={state.pullRequests}
               pullRequestChecks={state.pullRequestChecks}
-              openPullRequest={setPullRequestEpic}
+              goalOverlaps={state.goalOverlaps}
+              openAcceptance={openAcceptance}
               repository={repository}
               onEpicCreated={(epic) => {
                 if (guideProgress?.step === "epic" && !guideProgress.dismissed)
@@ -1178,6 +1185,7 @@ export function App() {
               act={act}
               addProject={() => setDialog("project")}
               heading={pageHeading}
+              openAcceptance={openAcceptance}
             />
           )}
           {view === "workers" && (
@@ -1384,7 +1392,7 @@ export function App() {
             setSelectedId(null);
             setView("fleet");
           }}
-          onPullRequest={setPullRequestEpic}
+          onPullRequest={openAcceptance}
           onConnections={() => {
             setSelectedId(null);
             setView("workers");
@@ -1529,14 +1537,21 @@ export function App() {
           notify={notify}
         />
       )}
-      {pullRequestEpic &&
-        state.epics.some((epic) => epic.id === pullRequestEpic) && (
-          <PullRequestSheet
-            epic={state.epics.find((epic) => epic.id === pullRequestEpic)!}
-            close={() => setPullRequestEpic(undefined)}
-            notify={notify}
-          />
-        )}
+      {acceptanceEpic && state.epics.some((epic) => epic.id === acceptanceEpic) && (
+        <AcceptanceDrawer
+          goal={state.epics.find((epic) => epic.id === acceptanceEpic)!}
+          project={
+            state.projects.find(
+              (item) =>
+                item.id === state.epics.find((epic) => epic.id === acceptanceEpic)!.projectId,
+            ) ?? project
+          }
+          state={state}
+          openTask={open}
+          notify={notify}
+          close={() => setAcceptanceEpic(undefined)}
+        />
+      )}
       {dialog === "settings" && (
         <SettingsDialog
           settings={state.settings}

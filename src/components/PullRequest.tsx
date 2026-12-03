@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -21,16 +21,10 @@ import {
   type UnfinishedTask,
 } from "../pull-request";
 import { isOnBranch, pullRequestOf } from "../goal-work";
-import { Modal } from "./Dialogs";
 import MessageMarkdown from "./MessageMarkdown";
 import { PrChecksSection, useMergeChecks } from "./PrChecks";
+import { ReadinessStrip, type MergeOrderLine } from "./ReadinessStrip";
 import { Spinner } from "./UI";
-
-interface Props {
-  epic: Epic;
-  close: () => void;
-  notify: (message: string) => void;
-}
 
 interface Drafts {
   title: string;
@@ -38,59 +32,82 @@ interface Drafts {
   commitMessage: string;
 }
 
-/** Shows exactly what Create will do, then commits, pushes and opens the PR. */
-export function PullRequestSheet({ epic, close, notify }: Props) {
+/**
+ * The pull request on the Review page: the same steps as the sheet, without the dialog
+ * around them, and with the readiness strip on top.
+ */
+export function PullRequestPanel({
+  epic,
+  notify,
+  mergeOrder,
+  children,
+}: {
+  epic: Epic;
+  notify: (message: string) => void;
+  /** Where this pull request stands among the others that change the same files. */
+  mergeOrder?: MergeOrderLine;
+  /** Shown right after the checks, before the pull request's text. */
+  children?: ReactNode;
+}) {
+  return (
+    <div className="review-pr">
+      <PullRequestContent key={epic.id} epic={epic} notify={notify} mergeOrder={mergeOrder}>
+        {children}
+      </PullRequestContent>
+    </div>
+  );
+}
+
+function PullRequestContent({
+  epic,
+  notify,
+  mergeOrder,
+  children,
+}: {
+  epic: Epic;
+  notify: (message: string) => void;
+  mergeOrder?: MergeOrderLine;
+  children?: ReactNode;
+}) {
   const { plan, error, reload } = usePullRequestPlan(epic.id);
   const [result, setResult] = useState<PullRequestResult>();
   const [merged, setMerged] = useState<MergeResult>();
-  const heading = plan?.existing ? "Pull request" : "Create pull request";
+  const done = () => {
+    setResult(undefined);
+    setMerged(undefined);
+    reload();
+  };
+  if (merged) return <MergeDone merged={merged} close={done} />;
+  if (result && plan)
+    return <PullRequestDone result={result} plan={plan} close={done} notify={notify} />;
+  if (error)
+    return (
+      <div className="modal-body">
+        <p className="pr-blocker">{error}</p>
+        <button className="button secondary" onClick={reload}>
+          Try again
+        </button>
+      </div>
+    );
+  if (!plan)
+    return (
+      <div className="modal-body pr-loading">
+        <Spinner size={13} />
+        Checking the goal's branch and pull request…
+      </div>
+    );
   return (
-    <Modal
-      title={
-        merged
-          ? `Merged into ${merged.pullRequest.base}`
-          : result
-            ? resultHeading(result)
-            : heading
-      }
-      kicker={`${epic.identifier} · ${epic.title}`}
-      description="The tasks worked on in this branch ship together in this pull request."
-      close={close}
-      wide
+    <PullRequestForm
+      plan={plan}
+      projectId={epic.projectId}
+      reload={reload}
+      notify={notify}
+      onCreated={setResult}
+      onMerged={setMerged}
+      mergeOrder={mergeOrder}
     >
-      {merged ? (
-        <MergeDone merged={merged} close={close} />
-      ) : result && plan ? (
-        <PullRequestDone
-          result={result}
-          plan={plan}
-          close={close}
-          notify={notify}
-        />
-      ) : error ? (
-        <div className="modal-body">
-          <p className="pr-blocker">{error}</p>
-          <button className="button secondary" onClick={reload}>
-            Try again
-          </button>
-        </div>
-      ) : !plan ? (
-        <div className="modal-body pr-loading">
-          <Spinner size={13} />
-          Checking the goal's branch and pull request…
-        </div>
-      ) : (
-        <PullRequestForm
-          plan={plan}
-          projectId={epic.projectId}
-          reload={reload}
-          close={close}
-          notify={notify}
-          onCreated={setResult}
-          onMerged={setMerged}
-        />
-      )}
-    </Modal>
+      {children}
+    </PullRequestForm>
   );
 }
 
@@ -98,18 +115,20 @@ function PullRequestForm({
   plan,
   projectId,
   reload,
-  close,
   notify,
   onCreated,
   onMerged,
+  mergeOrder,
+  children,
 }: {
   plan: PullRequestPlan;
   projectId: string;
   reload: () => void;
-  close: () => void;
   notify: (message: string) => void;
   onCreated: (result: PullRequestResult) => void;
   onMerged: (result: MergeResult) => void;
+  mergeOrder?: MergeOrderLine;
+  children?: ReactNode;
 }) {
   const [drafts, setDrafts] = useState<Drafts>(() => draftsFrom(plan));
   const [busy, setBusy] = useState(false);
@@ -188,9 +207,118 @@ function PullRequestForm({
       .setHandoffAttribution(include ? "include" : "omit")
       .then(reload, (failure: Error) => notify(failure.message));
   const { readiness } = plan;
+  const actions = (
+    <div className="pr-actions">
+      {(!plan.existing || pendingChanges) && (
+        <button
+          className={"button " + (open ? "secondary" : "primary")}
+          disabled={
+            !!plan.blocker ||
+            busy ||
+            !drafts.title.trim() ||
+            (plan.unfinished.length > 0 && !shipUnfinished)
+          }
+          onClick={() => void create()}
+        >
+          {busy && !open && <Spinner size={12} />}
+          {plan.existing ? "Push updates" : "Create pull request"}
+        </button>
+      )}
+      {open && plan.status?.needsBase && (
+        <button className="button secondary" disabled={busy} onClick={() => void bringBase()}>
+          Bring {plan.base} into this goal
+        </button>
+      )}
+      {open && gate.recheck && (
+        <button
+          className="button secondary"
+          disabled={busy || checks.loading}
+          onClick={() => {
+            setMergeError(undefined);
+            checks.run("merge");
+          }}
+        >
+          Check the merge again
+        </button>
+      )}
+      {open && (
+        <button
+          className="button primary"
+          disabled={busy || checksLoading || !gate.allowed}
+          title={mergeReason}
+          onClick={() => void merge()}
+        >
+          {busy && <Spinner size={12} />}
+          Accept and merge into {plan.base}
+        </button>
+      )}
+    </div>
+  );
+  const fields = (
+    <>
+      <label className="field">
+        <span>Title</span>
+        <input
+          value={drafts.title}
+          onChange={(event) =>
+            setDrafts({ ...drafts, title: event.target.value })
+          }
+        />
+      </label>
+      <DescriptionField
+        value={drafts.description}
+        onChange={(description) => setDrafts({ ...drafts, description })}
+      />
+      {plan.uncommitted.length > 0 && (
+        <details className="pr-commit">
+          <summary>Commit message</summary>
+          <textarea
+            className="pr-text"
+            rows={6}
+            spellCheck={false}
+            aria-label="Commit message"
+            value={drafts.commitMessage}
+            onChange={(event) =>
+              setDrafts({ ...drafts, commitMessage: event.target.value })
+            }
+          />
+        </details>
+      )}
+      <label className="checkbox-label">
+        <input
+          type="checkbox"
+          checked={plan.attribution !== "omit"}
+          onChange={(event) => void changeAttribution(event.target.checked)}
+        />
+        <span>
+          Add a MemCode line
+          <small>
+            A one-line footer and an Orchestrated-by trailer. Remembered for
+            next time.
+          </small>
+        </span>
+      </label>
+    </>
+  );
   return (
     <>
-      <div className="modal-body pr-sheet">
+      <div className="modal-body pr-sheet pr-page">
+        <ReadinessStrip
+          plan={plan}
+          checks={checking ? checks : undefined}
+          ready={open && !pendingChanges && !checksLoading && gate.allowed}
+          reason={
+            !plan.existing
+              ? plan.blocker
+              : pendingChanges
+                ? `${changeSummary(plan)}. Push the update so it can be checked.`
+                : checksLoading
+                  ? undefined
+                  : mergeReason
+          }
+          mergeOrder={mergeOrder}
+          actions={actions}
+        />
         <div className="pr-route">
           <GitBranch size={13} />
           <code>{plan.branch}</code>
@@ -268,48 +396,15 @@ function PullRequestForm({
           </p>
         )}
         {plan.notice && <p className="pr-notice">{plan.notice}</p>}
-        <label className="field">
-          <span>Title</span>
-          <input
-            value={drafts.title}
-            onChange={(event) =>
-              setDrafts({ ...drafts, title: event.target.value })
-            }
-          />
-        </label>
-        <DescriptionField
-          value={drafts.description}
-          onChange={(description) => setDrafts({ ...drafts, description })}
-        />
-        {plan.uncommitted.length > 0 && (
-          <details className="pr-commit">
-            <summary>Commit message</summary>
-            <textarea
-              className="pr-text"
-              rows={6}
-              spellCheck={false}
-              aria-label="Commit message"
-              value={drafts.commitMessage}
-              onChange={(event) =>
-                setDrafts({ ...drafts, commitMessage: event.target.value })
-              }
-            />
+        {children}
+        {plan.existing ? (
+          <details className="pr-text-fold">
+            <summary>Pull request text</summary>
+            {fields}
           </details>
+        ) : (
+          fields
         )}
-        <label className="checkbox-label">
-          <input
-            type="checkbox"
-            checked={plan.attribution !== "omit"}
-            onChange={(event) => void changeAttribution(event.target.checked)}
-          />
-          <span>
-            Add a MemCode line
-            <small>
-              A one-line footer and an Orchestrated-by trailer. Remembered for
-              next time.
-            </small>
-          </span>
-        </label>
         {plan.steps.length > 0 && (
           <div className="pr-steps">
             <strong>When you click {plan.existing ? "Update" : "Create"}</strong>
@@ -321,61 +416,6 @@ function PullRequestForm({
           </div>
         )}
       </div>
-      <footer className="modal-footer">
-        {open && mergeReason ? (
-          <span className="pr-merge-reason">{mergeReason}</span>
-        ) : (
-          <span>Nothing happens until you click.</span>
-        )}
-        <div className="pr-actions">
-          <button className="button secondary" onClick={close}>
-            Cancel
-          </button>
-          {(!plan.existing || pendingChanges) && (
-            <button
-              className={"button " + (open ? "secondary" : "primary")}
-              disabled={
-                !!plan.blocker ||
-                busy ||
-                !drafts.title.trim() ||
-                (plan.unfinished.length > 0 && !shipUnfinished)
-              }
-              onClick={() => void create()}
-            >
-              {busy && !open && <Spinner size={12} />}
-              {plan.existing ? "Push updates" : "Create pull request"}
-            </button>
-          )}
-          {open && plan.status?.needsBase && (
-            <button className="button secondary" disabled={busy} onClick={() => void bringBase()}>
-              Bring {plan.base} into this goal
-            </button>
-          )}
-          {open && gate.recheck && (
-            <button
-              className="button secondary"
-              disabled={busy || checks.loading}
-              onClick={() => {
-                setMergeError(undefined);
-                checks.run("merge");
-              }}
-            >
-              Check the merge again
-            </button>
-          )}
-          {open && (
-            <button
-              className="button primary"
-              disabled={busy || checksLoading || !gate.allowed}
-              title={mergeReason}
-              onClick={() => void merge()}
-            >
-              {busy && <Spinner size={12} />}
-              Merge PR into {plan.base}
-            </button>
-          )}
-        </div>
-      </footer>
     </>
   );
 }
@@ -469,6 +509,7 @@ function MergeDone({
   return (
     <>
       <div className="modal-body pr-done">
+        <strong className="pr-done-heading">Merged into {merged.pullRequest.base}</strong>
         <ul>
           <li>
             <CircleCheck size={13} />
@@ -537,6 +578,7 @@ function PullRequestDone({
   return (
     <>
       <div className="modal-body pr-done">
+        <strong className="pr-done-heading">{resultHeading(result)}</strong>
         <ul>
           {result.committed && (
             <li>

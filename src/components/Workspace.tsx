@@ -35,7 +35,10 @@ import {
   workflowFor,
 } from "../planning/workflow";
 import { storyReadiness, type StoryReadiness } from "../planning/readiness";
-import { WorkBoard } from "./Board";
+import { WorkBoard, type BoardAcceptance } from "./Board";
+import { acceptanceGroups } from "../review-queue";
+import { reviewFacts } from "./AcceptanceDrawer";
+import { useGoalFacts } from "./useGoalFacts";
 import { BoardSettings } from "./BoardSettings";
 import { WorkCalendar, WorkTimeline } from "./ScheduleViews";
 import { WorkspaceHero } from "./WorkspaceHero";
@@ -60,6 +63,8 @@ interface Props {
   addProject: () => void;
   /** Shown in the calendar and timeline, where the green bar would crowd the view. */
   heading: React.ReactNode;
+  /** Opens a goal's pull request to review and accept it. */
+  openAcceptance: (epicId: string) => void;
 }
 
 export function Workspace({
@@ -72,6 +77,7 @@ export function Workspace({
   act,
   addProject,
   heading,
+  openAcceptance,
 }: Props) {
   const workspace = useRef<HTMLElement>(null);
   const [config, setConfig] = useState<ViewConfig>(() =>
@@ -190,6 +196,19 @@ export function Workspace({
     epics,
     cycles,
   });
+  useGoalFacts(project, epics, true);
+  // Grouped by status, the acceptance lane is where a goal's pull request is accepted.
+  const acceptanceLane =
+    config.groupBy === "status"
+      ? groups?.find(
+          (group) => group.id === state.reviewWorkflows?.[project.id]?.acceptanceStatusId,
+        )
+      : undefined;
+  const acceptance: BoardAcceptance | undefined = acceptanceLane && {
+    laneId: acceptanceLane.id,
+    groups: acceptanceGroups(reviewFacts(state, project.id), acceptanceLane.tasks),
+    openGoal: openAcceptance,
+  };
   const saveMove = async (ids: string[], patch: TaskPatch) => {
     setBusy(true);
     try {
@@ -410,6 +429,7 @@ export function Workspace({
           tasks={visible}
           mode={config.mode}
           groups={groups}
+          acceptance={acceptance}
           cycles={cycles}
           storyComments={state.storyComments}
           open={open}

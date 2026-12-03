@@ -69,6 +69,7 @@ export function Modal({
   close,
   children,
   wide = false,
+  side = false,
 }: {
   title: string;
   kicker: string;
@@ -76,6 +77,8 @@ export function Modal({
   close: () => void;
   children: React.ReactNode;
   wide?: boolean;
+  /** Slides in from the right over the page, which stays in view beside it. */
+  side?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const closing = useRef(close);
@@ -118,13 +121,13 @@ export function Modal({
   }, []);
   return (
     <div
-      className="modal-backdrop"
+      className={"modal-backdrop" + (side ? " side" : "")}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) close();
       }}
     >
       <div
-        className={"modal " + (wide ? "wide" : "")}
+        className={"modal " + (wide ? "wide" : "") + (side ? " side" : "")}
         onKeyDown={(event) => {
           if (
             event.key === "Escape" &&

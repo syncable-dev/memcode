@@ -23,6 +23,7 @@ import { PersonMark, PriorityMark, StageIcon, WorkerMark } from "./UI";
 import { priorityLabels } from "../planning/priority";
 import { TrackedKey } from "./TrackedIssue";
 import { Select } from "./Select";
+import type { AcceptanceGroup } from "../review-queue";
 
 export interface BoardGroup {
   id: string;
@@ -45,6 +46,15 @@ interface Props {
   move: (id: string, group: string) => void;
   selected?: Set<string>;
   toggle?: (id: string) => void;
+  /** The "Ready for acceptance" lane: its cards stack under their goal's pull request. */
+  acceptance?: BoardAcceptance;
+}
+
+export interface BoardAcceptance {
+  laneId: string;
+  groups: AcceptanceGroup[];
+  /** Opens the goal's pull request to review and accept it. */
+  openGoal: (epicId: string) => void;
 }
 type BoardRenderProps = Props & { today: string };
 
@@ -121,10 +131,32 @@ export function sameBoardRenderProps(a: BoardRenderProps, b: BoardRenderProps) {
     (a.selected === b.selected ||
       ((a.selected?.size ?? 0) === (b.selected?.size ?? 0) &&
         [...(a.selected ?? [])].every((id) => b.selected?.has(id)))) &&
+    sameAcceptance(a.acceptance, b.acceptance) &&
     a.open === b.open &&
     a.create === b.create &&
     a.move === b.move &&
     a.toggle === b.toggle
+  );
+}
+
+function sameAcceptance(a?: BoardAcceptance, b?: BoardAcceptance): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.laneId === b.laneId &&
+    a.openGoal === b.openGoal &&
+    a.groups.length === b.groups.length &&
+    a.groups.every((group, index) => {
+      const next = b.groups[index];
+      return (
+        group.epicId === next.epicId &&
+        group.status === next.status &&
+        group.tone === next.tone &&
+        group.detail === next.detail &&
+        group.canOpen === next.canOpen &&
+        sameItems(group.tasks, next.tasks, sameBoardTask)
+      );
+    })
   );
 }
 
@@ -145,9 +177,14 @@ export function WorkBoard(props: Props) {
     [],
   );
   const toggle = useCallback((id: string) => actions.current.toggle?.(id), []);
+  const openGoal = useCallback(
+    (epicId: string) => actions.current.acceptance?.openGoal(epicId),
+    [],
+  );
   return (
     <MemoBoardContent
       {...props}
+      acceptance={props.acceptance && { ...props.acceptance, openGoal }}
       today={dayAt()}
       open={open}
       create={create}
@@ -171,6 +208,7 @@ function BoardContent({
   selected = new Set(),
   toggle,
   today,
+  acceptance,
 }: BoardRenderProps) {
   const [dragged, setDragged] = useState<string | null>(null),
     [over, setOver] = useState<string | null>(null);
@@ -369,6 +407,161 @@ function BoardContent({
         )}
       </div>
     );
+  const card = (task: WorkItem) => (
+    <article
+      className={
+        "work-card " +
+        (dragged === task.id ? "dragging " : "") +
+        (selected.has(task.id) ? "selected" : "")
+      }
+      key={task.id}
+      role="button"
+      data-work-item={task.id}
+      tabIndex={0}
+      aria-label={`${task.identifier}: ${task.title}`}
+      aria-describedby={
+        readiness?.has(task.id)
+          ? `readiness-${task.id}`
+          : undefined
+      }
+      draggable={!isActive(task)}
+      onDragStart={(event) => {
+        event.dataTransfer.setData("text/plain", task.id);
+        event.dataTransfer.effectAllowed = "move";
+        setDragged(task.id);
+      }}
+      onDragEnd={() => {
+        setDragged(null);
+        setOver(null);
+      }}
+      onClick={() => open(task)}
+      onKeyDown={(event) => {
+        if (
+          event.target === event.currentTarget &&
+          ["Enter", " "].includes(event.key)
+        ) {
+          event.preventDefault();
+          open(task);
+        }
+      }}
+    >
+      <div className="card-topline">
+        <span className="card-identifier card-selection">
+          {toggle && checkbox(task)}
+          <span>{task.identifier}</span>
+          <TrackedKey task={task} />
+        </span>
+        <div className="card-actions">
+          {task.assignee && <PersonMark person={task.assignee} />}
+          <PriorityMark value={task.priority} />
+          <span
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            <Select
+              aria-label={`Move ${task.identifier}`}
+              className="card-move-select"
+              value="none"
+              disabled={isActive(task)}
+              onValueChange={(value) => {
+                if (value !== "none") move(task.id, value);
+              }}
+            >
+              <option value="none">•••</option>
+              {lanes.map((lane) => (
+                <option key={lane.id} value={lane.id}>
+                  Move to {lane.name}
+                </option>
+              ))}
+            </Select>
+          </span>
+        </div>
+      </div>
+      <h4>{task.title}</h4>
+      {task.run.activity?.phase === "waiting_for_user" && (
+        <span className="worker-needs-input">
+          Waiting for you
+        </span>
+      )}
+      {isActive(task) && <CardActivityLine id={task.id} />}
+      <p className="card-description">{task.description}</p>
+      {readiness?.has(task.id) && (
+        <ReadinessNote
+          id={task.id}
+          value={readiness.get(task.id)!}
+        />
+      )}
+      <div className="card-tags">
+        <span
+          className={`category ${task.category.toLowerCase()}`}
+        >
+          <i />
+          {task.category}
+        </span>
+        {task.labels?.slice(0, 2).map((label) => (
+          <span className="story-label" key={label}>
+            {label}
+          </span>
+        ))}
+      </div>
+      {(task.estimate != null ||
+        task.dueDate ||
+        task.parentId) && (
+        <div className="card-planning">
+          {task.estimate != null && (
+            <span>{task.estimate} pts</span>
+          )}
+          {task.dueDate && (
+            <span
+              className={
+                task.dueDate < today && task.stage !== "done"
+                  ? "overdue"
+                  : ""
+              }
+            >
+              <Clock3 size={10} />
+              {dateLabel(task.dueDate)}
+            </span>
+          )}
+          {task.parentId && (
+            <span className="sub-story-tag">Subtask</span>
+          )}
+        </div>
+      )}
+      <div className="card-runbook">
+        <div className="tiny-track">
+          <i
+            style={{
+              width: task.checklist.length
+                ? `${(task.checklist.filter((item) => item.done).length / task.checklist.length) * 100}%`
+                : "0%",
+            }}
+          />
+        </div>
+        <span>
+          {task.checklist.filter((item) => item.done).length}/
+          {task.checklist.length}
+        </span>
+      </div>
+      <div className="card-footer">
+        <div className="worker-identity">
+          <WorkerMark task={task} small />
+          <span>{assignment(task)}</span>
+          {isActive(task) && <span className="live-dot" />}
+        </div>
+        <div className="card-meta">
+          {queued(task)}
+          {asked(task)}
+          {discussion(task)}
+          {task.stage === "done" ? (
+            <Check size={13} className="mint-ink" />
+          ) : (
+            <ArrowUpRight size={13} />
+          )}
+        </div>
+      </div>
+    </article>
+  );
   return (
     <div
       className="work-board"
@@ -475,161 +668,17 @@ function BoardContent({
                 tabIndex={0}
                 aria-label={`${group.name} lane`}
               >
-                {group.tasks.map((task) => (
-                  <article
-                    className={
-                      "work-card " +
-                      (dragged === task.id ? "dragging " : "") +
-                      (selected.has(task.id) ? "selected" : "")
-                    }
-                    key={task.id}
-                    role="button"
-                    data-work-item={task.id}
-                    tabIndex={0}
-                    aria-label={`${task.identifier}: ${task.title}`}
-                    aria-describedby={
-                      readiness?.has(task.id)
-                        ? `readiness-${task.id}`
-                        : undefined
-                    }
-                    draggable={!isActive(task)}
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData("text/plain", task.id);
-                      event.dataTransfer.effectAllowed = "move";
-                      setDragged(task.id);
-                    }}
-                    onDragEnd={() => {
-                      setDragged(null);
-                      setOver(null);
-                    }}
-                    onClick={() => open(task)}
-                    onKeyDown={(event) => {
-                      if (
-                        event.target === event.currentTarget &&
-                        ["Enter", " "].includes(event.key)
-                      ) {
-                        event.preventDefault();
-                        open(task);
-                      }
-                    }}
-                  >
-                    <div className="card-topline">
-                      <span className="card-identifier card-selection">
-                        {toggle && checkbox(task)}
-                        <span>{task.identifier}</span>
-                        <TrackedKey task={task} />
-                      </span>
-                      <div className="card-actions">
-                        {task.assignee && <PersonMark person={task.assignee} />}
-                        <PriorityMark value={task.priority} />
-                        <span
-                          onClick={(event) => event.stopPropagation()}
-                          onKeyDown={(event) => event.stopPropagation()}
-                        >
-                          <Select
-                            aria-label={`Move ${task.identifier}`}
-                            className="card-move-select"
-                            value="none"
-                            disabled={isActive(task)}
-                            onValueChange={(value) => {
-                              if (value !== "none") move(task.id, value);
-                            }}
-                          >
-                            <option value="none">•••</option>
-                            {lanes.map((lane) => (
-                              <option key={lane.id} value={lane.id}>
-                                Move to {lane.name}
-                              </option>
-                            ))}
-                          </Select>
-                        </span>
-                      </div>
-                    </div>
-                    <h4>{task.title}</h4>
-                    {task.run.activity?.phase === "waiting_for_user" && (
-                      <span className="worker-needs-input">
-                        Waiting for you
-                      </span>
-                    )}
-                    {isActive(task) && <CardActivityLine id={task.id} />}
-                    <p className="card-description">{task.description}</p>
-                    {readiness?.has(task.id) && (
-                      <ReadinessNote
-                        id={task.id}
-                        value={readiness.get(task.id)!}
-                      />
-                    )}
-                    <div className="card-tags">
-                      <span
-                        className={`category ${task.category.toLowerCase()}`}
+                {acceptance && group.id === acceptance.laneId
+                  ? acceptance.groups.map((goal) => (
+                      <AcceptanceStack
+                        key={goal.epicId ?? "no-goal"}
+                        goal={goal}
+                        open={acceptance.openGoal}
                       >
-                        <i />
-                        {task.category}
-                      </span>
-                      {task.labels?.slice(0, 2).map((label) => (
-                        <span className="story-label" key={label}>
-                          {label}
-                        </span>
-                      ))}
-                    </div>
-                    {(task.estimate != null ||
-                      task.dueDate ||
-                      task.parentId) && (
-                      <div className="card-planning">
-                        {task.estimate != null && (
-                          <span>{task.estimate} pts</span>
-                        )}
-                        {task.dueDate && (
-                          <span
-                            className={
-                              task.dueDate < today && task.stage !== "done"
-                                ? "overdue"
-                                : ""
-                            }
-                          >
-                            <Clock3 size={10} />
-                            {dateLabel(task.dueDate)}
-                          </span>
-                        )}
-                        {task.parentId && (
-                          <span className="sub-story-tag">Subtask</span>
-                        )}
-                      </div>
-                    )}
-                    <div className="card-runbook">
-                      <div className="tiny-track">
-                        <i
-                          style={{
-                            width: task.checklist.length
-                              ? `${(task.checklist.filter((item) => item.done).length / task.checklist.length) * 100}%`
-                              : "0%",
-                          }}
-                        />
-                      </div>
-                      <span>
-                        {task.checklist.filter((item) => item.done).length}/
-                        {task.checklist.length}
-                      </span>
-                    </div>
-                    <div className="card-footer">
-                      <div className="worker-identity">
-                        <WorkerMark task={task} small />
-                        <span>{assignment(task)}</span>
-                        {isActive(task) && <span className="live-dot" />}
-                      </div>
-                      <div className="card-meta">
-                        {queued(task)}
-                        {asked(task)}
-                        {discussion(task)}
-                        {task.stage === "done" ? (
-                          <Check size={13} className="mint-ink" />
-                        ) : (
-                          <ArrowUpRight size={13} />
-                        )}
-                      </div>
-                    </div>
-                  </article>
-                ))}
+                        {goal.tasks.map(card)}
+                      </AcceptanceStack>
+                    ))
+                  : group.tasks.map(card)}
                 {!group.tasks.length && (
                   <button className="empty-column" onClick={() => create(group.stage ? group.id : undefined)}>
                     <Plus size={16} />
@@ -646,6 +695,51 @@ function BoardContent({
 }
 
 const MemoBoardContent = memo(BoardContent, sameBoardRenderProps);
+
+/**
+ * A goal's cards in the acceptance lane, under the pull request they ship in. Its header
+ * says how the pull request stands and opens it to review and accept.
+ */
+function AcceptanceStack({
+  goal,
+  open,
+  children,
+}: {
+  goal: AcceptanceGroup;
+  open: (epicId: string) => void;
+  children: React.ReactNode;
+}) {
+  if (!goal.epicId) return <>{children}</>;
+  const epicId = goal.epicId;
+  return (
+    <div className={"acceptance-stack" + (goal.canOpen ? " open" : "")}>
+      {goal.canOpen ? (
+        <button
+          className="acceptance-head"
+          title={goal.detail ?? "Review the pull request and accept it"}
+          onClick={() => open(epicId)}
+        >
+          <strong>
+            {goal.identifier} · {goal.title}
+          </strong>
+          <span className={"acceptance-status " + (goal.tone ?? "muted")}>{goal.status}</span>
+          <em>
+            Review and accept
+            <ArrowUpRight size={11} aria-hidden="true" />
+          </em>
+        </button>
+      ) : (
+        <div className="acceptance-head" title={goal.detail}>
+          <strong>
+            {goal.identifier} · {goal.title}
+          </strong>
+          <span className="acceptance-status muted">{goal.status}</span>
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
 
 function ReadinessNote({ id, value }: { id: string; value: StoryReadiness }) {
   const Icon =

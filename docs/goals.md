@@ -44,45 +44,66 @@ The tasks started together on a computer share a branch and ship in one pull req
   tasks join it instead.
 - Work on a task that already shipped opens its goal again, on a new branch.
 - A worker that failed, was stopped or waits for a decision holds its branch. Finish
-  the task, or tick the box on the pull request sheet that ships what it left.
+  the task, or tick the box in its acceptance drawer that ships what it left.
 
-The goal's card lists its merged pull requests once there is one, what is in progress
-and how many tasks are left. Two open branches that change the same file meet when one
-merges: the other is marked **Needs update**. Fleet coordinates workers on one branch.
+A goal's card is for planning: its title, what it is for, its progress and its tasks.
+It shows one status (`goalPill` in `src/review-queue.ts`): **Planned**, **In progress**,
+**Ready for a pull request**, **In review**, **In review · 2 findings**, **Ready to
+merge**, **Merges after EP-06**, **Conflicts with main**, **Bring main in first** or
+**Build of the merge failed**. When the goal has a pull request to review, its status
+opens it. **View tasks** also lists the goal's merged pull requests and its branch line.
+Two open branches that change the same file meet when one merges: the other has to bring
+the base in first. Fleet coordinates workers on one branch.
 
 The Roadmap's header counts **N open goals · M shipped**, and the sidebar shows the
 open count.
 
-### Where the code is
+### Accepting a goal
 
-Each open goal's card answers "can my colleague pull this yet?" without a terminal
-(`src/goal-standing.ts`, `runtime/goal-standing.ts`):
+A task moves through the Workspace lanes: **Planned**, **In progress**, **Code review**,
+**Ready for acceptance**, **Done**. Code review is per task. A goal's tasks share a branch,
+so they are accepted together, in one pull request, and accepting it is the merge.
 
-- **This computer**: edits not committed, commits not pushed (all of them when the
-  branch was never pushed), and whether the goal has the latest merge target as this
-  computer last fetched it ("Has the latest main" or "main has 3 newer commits").
-- **GitHub**: **No PR yet**, **PR #3 open**, **PR #3 conflicts with main** or
-  **Merged into main in PR #2**, linking to the pull request.
-- **Next**: one primary action, such as **Bring main into this goal**, **Push the
-  update** or **Merge PR into main**. The last two open the pull request sheet, which
-  lists each step before it runs.
+Grouped by status, the **Ready for acceptance** lane is the merge queue
+(`acceptanceGroups` in `src/review-queue.ts`, `src/components/Board.tsx`):
 
-Git is read when the Roadmap opens and when the goal's work moves, never on every
-render. GitHub is asked through your own `gh`, once when the Roadmap opens and only
-about pull requests due a look (an open one not checked for five minutes, a merged one
-whose merge commit isn't known), and again from the card's refresh button. The answers
-are kept in the project's state (`pullRequestChecks`). Anything nobody has looked at yet
-reads **Not checked yet**; MemCode never fills in a pull request number, commit or state
-it wasn't told.
+- A goal's cards stack under one header that says how its pull request stands, for
+  example **PR #6 · Ready to merge**, **PR #6 · 2 findings to decide**, **Ready for a pull
+  request** or **1 task still running**.
+- Goals that need you come first. A goal set to merge after another sits right under it
+  and reads **Merges after EP-06**.
+- **Review and accept** on the header opens the goal's pull request in a drawer
+  (`src/components/AcceptanceDrawer.tsx`). The same drawer opens from the goal's status on
+  the Roadmap and from the pull request banner on a task.
 
-**Needs update** shows only while it is true, and says which kind: **main moved ahead**
-(another goal's merge changed files this goal uses, and this goal doesn't have it yet)
-or **conflicts on GitHub** (GitHub reports that the open pull request conflicts). A goal
-that already has the new code loses the flag.
+The drawer starts with one summary: a headline, the next action (**Create pull
+request**, **Push updates** or **Accept and merge into main**) and three parts:
 
-Shipped goals are listed apart under **Shipped**, with a **Shipped · PR #2** badge
-that opens the pull request, the merge commit GitHub reported, and **View merged
-changes**.
+- **Checks**: the build of the proposed merge and GitHub's checks.
+- **Code review**: Memtrace's review of the whole pull request.
+- **Merge order**: whether this pull request goes first, goes after another goal, or
+  shares files with one nobody has decided about.
+
+Below the summary come the checks before merge with their findings, then **Ships with
+it**: every task in the pull request with its own code review result and changes.
+**Send back** on a task sends your note to its worker and moves the card back to **In
+progress**. Last come the goals that change the same files, with the choices for them.
+Accepting merges the pull request, and its cards move to **Done** together.
+
+Solo, you accept your own work once the whole-PR review has run. In a team, GitHub's
+required approvals still apply: Merge waits for them, and the summary says **Approval
+required on GitHub**.
+
+The whole-PR review and the build of the merge start when the pull request opens and
+after each push (`runtime/pull-request.ts`). When the drawer opens it asks GitHub,
+through your own `gh`, about the pull requests due a look (an open one not checked for
+five minutes, a merged one whose merge commit isn't known). The answers are kept in the
+project's state (`pullRequestChecks`). MemCode never fills in a pull request number,
+commit or state it wasn't told.
+
+Shipped goals are listed apart on the Roadmap under **Shipped**, with a **Shipped · PR
+#2** badge. For a week it opens the drawer, with the merge commit GitHub reported and
+**View merged changes**; after that it opens the pull request.
 
 On a shared project every branch is named after the task that begins it, so two computers
 that start the same goal before their boards have met can both push. Starting the same
@@ -114,7 +135,7 @@ You can see and change where goals start (`runtime/branches.ts`,
   it says which rule chose it, for example "34 of your last 40 merged pull requests went
   to dev". Pick a branch to always use it (saved as the project's `baseBranch`), or go
   back to letting MemCode work it out.
-- Each goal card has a branch line. Before a goal's work starts it reads "New
+- Under **View tasks**, each goal card has a branch line. Before a goal's work starts it reads "New
   branch from dev when work starts", and you can pick another branch for that goal
   alone (its own `baseBranch`, which wins over the project's). Once a worker has
   run, it shows the goal's branch. A goal that names a branch no worker here has
@@ -245,8 +266,9 @@ starts a fresh one.
 ## Shipping a goal
 
 A goal's branch is one pull request, so the tasks worked on there ship together. When
-all of them are in review, the goal's card shows **Create pull request** (or **Ship quick
-changes** for the Quick changes batch). The sheet lists each step before it runs:
+all of them are in review, the goal reads **Ready for a pull request** (or **Ready to ship
+quick changes** for the Quick changes batch) in the acceptance lane. **Create pull
+request** in its drawer lists each step before it runs:
 commit the goal's files, push its branch, open the pull request. The GitHub CLI
 creates it when installed; otherwise GitHub opens in the browser with the title and
 description filled in.
@@ -256,18 +278,18 @@ worker's own report with local paths made repo-relative, decisions a person made
 and a test plan. **Add a MemCode line** adds one line to it and an
 `Orchestrated-by:` trailer to the commit.
 
-With the GitHub CLI, the sheet also shows the pull request's reviews and checks, and
-**Merge PR into dev** (named after the target) merges it with the repository's merge
+With the GitHub CLI, the drawer also shows the pull request's reviews and checks, and
+**Accept and merge into dev** (named after the target) merges it with the repository's merge
 method. Merging moves the branch's reviewed tasks to Done, closes the goal when nothing
 of it is left, and records the pull request's number and merge commit on it.
 
 ### Checks before merge
 
-Once the pull request is open, the sheet shows three results under **Before you merge**
+Once the pull request is open, the drawer shows three results under **Before you merge**
 (`runtime/pr-checks.ts`, `src/components/PrChecks.tsx`). Each has its own state:
 running, passed, found N, failed, or **Could not run** with the reason and **Retry**.
 The review and the proposed merge run when the pull request opens, after a push from
-the sheet, and when the sheet opens on a head commit they haven't seen. Each records
+the drawer, and when the drawer opens on a head commit they haven't seen. Each records
 the head and base commits it read.
 
 - **Memtrace PR review** reviews the whole pull request, every commit since it left the
@@ -297,7 +319,7 @@ The build and test command is a program and its arguments, such as `npm test` or
 steps in a script, such as `npm run verify`. On Windows, `npm`, `npx`, `pnpm` and
 `yarn` run through Node, as their batch files would.
 
-**Merge PR into dev** stays off, with the reason beside it, while GitHub's required
+**Accept and merge into dev** stays off, with the reason beside it, while GitHub's required
 reviews or checks are missing, pending or failing, while either check is running, when
 the proposed merge conflicts or its build failed or timed out, and when the pull
 request's head or the target moved since the proposed merge was checked (**Check the
@@ -318,7 +340,8 @@ again. Findings aren't yet matched against the ones a task's own review showed.
 ## Keeping goals current
 
 When a goal merges, MemCode compares the files it changed with each open goal's
-files. Only goals that share files are marked **Needs update**; the open Quick
+files. Only goals that share files are marked to bring the base in (**Bring main in
+first**); the open Quick
 changes batch always is, because its base moved. **Bring dev into this goal** (named
 after the goal's integration branch) saves the goal's work as a commit, merges the newer
 integration branch and refreshes that goal's code graph, which takes about a minute
@@ -334,8 +357,8 @@ back to what it was before.
 ## Nothing happens without a click
 
 Commit, push, pull-request creation, merge and Bring dev into this goal happen only
-from an explicit action that lists each step first. On the goal card, **Merge PR into
-dev** opens the pull request sheet, which lists the steps. MemCode never deploys.
+from an explicit action that lists each step first. **Accept and merge into dev** is in
+the goal's acceptance drawer, beside the steps and the checks. MemCode never deploys.
 
 ## Goals that change the same files
 
@@ -349,19 +372,20 @@ way (`runtime/goal-overlap.ts`, `src/components/GoalOverlap.tsx`).
 - A file both goals changed is **identical** when both have the same content (or both
   deleted it), and **differs** otherwise. A file that is only declared so far is **about
   to change**.
-- It compares when the Roadmap opens, when a worker's run ends, when a pull request
+- It compares when a goal's acceptance drawer opens, when a worker's run ends, when a pull request
   changes and when you choose **Check again**, never on a timer. Git runs a few times per
   goal, and only the shared files are hashed.
 
-An affected goal card says, for example, "Shares 16 files with “Runtime” · 9 identical,
-7 differ", and lists the files. There are three choices:
+An affected goal's acceptance drawer says, for example, "Shares 16 files with “Runtime” · 9
+identical, 7 differ", and lists the files. Its merge order reads "Shares 16 files with
+EP-02 · 7 differ" until someone decides. There are three choices:
 
 - **Make this goal depend on the other** adds the other goal's tasks on its branch (the
   ones that changed the shared files, when that is known) as prerequisites of this goal's
   tasks that haven't started, checked as described under
   [prerequisites across goals](#prerequisites-across-goals). This goal's pull request
   merges after the other's. Running work is not stopped.
-- **The other goal owns the shared code** records that on both cards.
+- **The other goal owns the shared code** records that on both goals.
 - **Keep going independently** hides the notice until the shared files, or how they
   compare, change.
 
@@ -375,16 +399,15 @@ project and merges one pull request, then the other. If that conflicts, it tries
 other order. It reports one of three results: the shared files are identical, Git
 conflicts (naming the files), or a clean Git merge. Hooks don't run, workers keep
 running, and the temporary checkout is removed afterwards. Building and testing the
-merged code is not part of this check; the pull request sheet does that.
+merged code is not part of this check; the checks before merge do that.
 
 ### When one of them merges
 
-When one of two overlapping goals merges, the other is marked **Needs update** with the
-shared files, unless it has brought a newer base in since they were last compared. Its
-card says to bring the base in before merging, and **Merge PR into dev** waits until
-it has. **Bring dev into this goal** clears the mark; for real conflicts, **Have a worker resolve it**
+When one of two overlapping goals merges, the other is marked to bring the base in, with
+the shared files, unless it has brought a newer base in since they were last compared.
+Its status reads **Bring dev in first**, and **Accept and merge into dev** waits until it has. **Bring dev into this goal** clears the mark; for real conflicts, **Have a worker resolve it**
 does. Only the merge waits, never the work. The same wait applies to any goal marked
-Needs update with files, and to a goal made to depend on one that hasn't merged yet. A
+to bring the base in with files, and to a goal made to depend on one that hasn't merged yet. A
 merge made on GitHub itself is not held.
 
 ## Prerequisites across goals
