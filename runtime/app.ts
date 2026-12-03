@@ -1835,6 +1835,7 @@ export async function createRuntime(
     readChanges: readGoalChanges,
     updates: goalUpdates,
     pullRequestFor: (epicId) => pullRequests.ensureDraft(epicId),
+    exclusive: (projectId, work) => workers.inFolderTurn(projectId, work),
   });
   workers.turnEnded = async (task) => {
     await goalUpdates.workerEnded(task);

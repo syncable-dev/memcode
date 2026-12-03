@@ -715,13 +715,19 @@ export class PullRequestService {
       const plan = await this.plan(epicId);
       record = plan.existing?.number ? plan.existing : undefined;
       if (!record) {
-        const url = await cli.create(path, {
+        const pull = {
           base: plan.base,
           head: plan.branch,
           title: plan.title,
           body: plan.description,
-          draft: true,
-        });
+        };
+        // Some repositories have no draft pull requests: it opens as an ordinary one there.
+        const url = await cli
+          .create(path, { ...pull, draft: true })
+          .catch((error: Error) => {
+            if (!/draft/i.test(error.message)) throw error;
+            return cli.create(path, pull);
+          });
         if (!url) return;
         record = this.remember(plan, { opened: "created", url }, revision);
       }

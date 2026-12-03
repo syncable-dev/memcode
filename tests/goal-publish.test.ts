@@ -321,3 +321,91 @@ test("the same lines changed on another computer: the worker that just finished 
   );
   assert.deepEqual(f.opened, ["e6"]);
 });
+
+/* Where publishing could stall or mislead: a remote that can't be reached, a pull request that can't be opened, a worker that starts meanwhile. */
+
+import { bringInTeamWork, joinPublishedBranch } from "../runtime/goal-publish";
+import { EpicWorkspace } from "../runtime/epic-workspace";
+
+test("a remote that can't be reached holds the publish and never stops a worker from starting", async (t) => {
+  const { mac } = await twoComputers(t);
+  await writeFile(join(mac, "poll.rs"), "fn poll() { timeout(); }\n");
+  await commitTaskFiles(mac, [
+    { identifier: "FX-61", title: "Poll peers", finishedAt: "2026-12-03T10:00:00Z", files: ["poll.rs"] },
+  ]);
+  await git(mac, ["remote", "set-url", "origin", join(mac, "..", "gone.git")]);
+
+  const shared = await shareBranch(mac, { remote: "origin", branch: BRANCH });
+  assert.equal(shared.state, "held");
+  assert.match(shared.state === "held" ? shared.reason : "", /^Couldn't reach origin/);
+  assert.equal(await bringInTeamWork(mac, BRANCH), false);
+  assert.equal(await joinPublishedBranch(mac, "feat/someone-elses"), false);
+});
+
+test("a pull request that can't be opened doesn't take back that the work is published", async (t) => {
+  const { mac, origin } = await twoComputers(t);
+  const f = publishing(mac);
+  const done = f.task("fx-61", ["poll.rs"]);
+  f.state.tasks.push(done);
+  await writeFile(join(mac, "poll.rs"), "fn poll() { timeout(); }\n");
+  const publisher = new GoalPublisher({
+    state: () => f.state,
+    changed: async () => {},
+    readChanges: async () => ({ checkpoints: [{ files: [{ path: "poll.rs" }] }] }) as never,
+    updates: f.updates,
+    pullRequestFor: async () => {
+      throw new Error("gh: not logged in\nrun gh auth login");
+    },
+  });
+
+  await publisher.workerEnded(done);
+
+  assert.equal(await git(origin, ["rev-parse", `refs/heads/${BRANCH}`]), await git(mac, ["rev-parse", "HEAD"]));
+  assert.equal(f.epic.publishing?.state, "published");
+  assert.match(f.epic.publishing?.reason ?? "", /pull request.*gh: not logged in/);
+});
+
+test("a worker that starts while the publish waits its turn keeps its files: the publish holds", async (t) => {
+  const { mac, origin } = await twoComputers(t);
+  const f = publishing(mac);
+  const done = f.task("fx-61", ["poll.rs"]);
+  const next = f.task("fx-62", ["tray.rs"], { state: "idle", finishedAt: undefined });
+  (next as WorkItem).stage = "planned";
+  f.state.tasks.push(done, next);
+  await writeFile(join(mac, "poll.rs"), "fn poll() { timeout(); }\n");
+  const publisher = new GoalPublisher({
+    state: () => f.state,
+    changed: async () => {},
+    readChanges: async () => ({ checkpoints: [{ files: [{ path: "poll.rs" }] }] }) as never,
+    updates: f.updates,
+    // The folder's turn comes after a worker was let in.
+    exclusive: async (_projectId, work) => {
+      next.run = { ...next.run, state: "preparing" };
+      (next as WorkItem).stage = "working";
+      return work();
+    },
+  });
+
+  await publisher.workerEnded(done);
+
+  assert.equal(f.epic.publishing?.state, "held");
+  assert.deepEqual(await subjects(mac), []);
+  await assert.rejects(git(origin, ["rev-parse", `refs/heads/${BRANCH}`]));
+});
+
+test("work in a project's folders takes turns", async () => {
+  const workspaces = new EpicWorkspace(() => ({}) as AppState);
+  const order: string[] = [];
+  const slow = workspaces.exclusive("p1", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    order.push("first");
+  });
+  const fast = workspaces.exclusive("p1", async () => void order.push("second"));
+  const other = workspaces.exclusive("p2", async () => void order.push("other project"));
+  await Promise.all([slow, fast, other]);
+  assert.deepEqual(order, ["other project", "first", "second"]);
+  // One that fails doesn't hold up the next.
+  await assert.rejects(workspaces.exclusive("p1", async () => Promise.reject(new Error("no"))));
+  await workspaces.exclusive("p1", async () => void order.push("after a failure"));
+  assert.equal(order.at(-1), "after a failure");
+});

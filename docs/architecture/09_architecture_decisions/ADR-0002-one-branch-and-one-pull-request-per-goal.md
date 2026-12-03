@@ -119,6 +119,37 @@ Not chosen:
   from one, joins and publishes from the other, and starts the next worker on the first
   (`tests/goal-ships-often.test.ts`).
 
+- 2026-12-03: three ways publishing could stall or mislead, closed. Git's calls to the
+  remote stop after 30 seconds and never wait for a password (`remoteGit`), so a network
+  that hangs cannot hold a worker's start. Publishing and letting a worker into a
+  project's folders take turns (`EpicWorkspace.exclusive`), and whether anyone is editing
+  is read with that turn held. A pull request that cannot be opened no longer takes back
+  that the work is published, and a repository without draft pull requests gets an
+  ordinary one.
+
+## Where it can still stall or mislead
+
+- **Work that merges cleanly but breaks.** Nothing builds or tests the combined result
+  before it is pushed. A teammate's finished task that doesn't compile reaches everyone
+  who starts a worker next. The check that would catch it (the build of the proposed
+  merge) runs after the push, on the pushing computer only.
+- **A file one side deleted or renamed and the other changed.** A worker is not asked;
+  the publish is held with "merge it yourself", which is a dead end for someone who
+  doesn't use Git.
+- **A long-running worker holds the goal's other finished tasks** on that computer:
+  they are published only when the folder is quiet.
+- **Work that isn't committed and overlaps incoming changes** (a failed or stopped
+  task's edits) holds the publish until someone finishes or discards that task.
+- **No push rights** (a guest on the board without write access to the repository):
+  every publish is held with Git's own message.
+- **A pull request accepted while a teammate's worker is still running** on the goal:
+  their later work ships in the goal's next pull request, which has not been tried
+  across two computers.
+- **Each publish starts the whole-PR review and a build of the proposed merge** on the
+  computer that pushed. With many small tasks that is a lot of building.
+- Commit hooks, a missing Git identity and signed-commit rules fail the per-task commit;
+  the publish is held with the first line of Git's message.
+
 ## Still to build
 
 - Two computers that both start a goal before either has published still get a branch

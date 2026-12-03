@@ -92,6 +92,8 @@ interface Fixture {
 const KEPT_REASON = "A worker is still running in this goal's checkout.";
 
 interface FakeGitHub {
+  /** The repository's plan has no draft pull requests. */
+  noDrafts?: boolean;
   pr: Record<string, unknown> | null;
   created?: Record<string, unknown>;
   mergeMethod?: string;
@@ -752,6 +754,21 @@ test("someone else's draft still blocks a merge on a project that doesn't publis
     ];
     const plan = await f.service.plan("e1");
     assert.match(plan.status?.mergeBlocker ?? "", /draft/);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("where the repository has no draft pull requests, the goal's pull request opens as an ordinary one", async () => {
+  const f = await publishingFixture({ pr: null, created: openPullRequest, noDrafts: true });
+  try {
+    await f.service.ensureDraft("e1");
+    const creates = (await f.ghCalls()).filter((call) => call[1] === "create");
+    assert.deepEqual(
+      creates.map((call) => call.includes("--draft")),
+      [true, false],
+    );
+    assert.equal(f.state.pullRequests?.[0].number, 42);
   } finally {
     await rm(f.root, { recursive: true, force: true });
   }

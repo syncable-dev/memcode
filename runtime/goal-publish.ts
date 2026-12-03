@@ -2,7 +2,8 @@ import type { AppState, Epic, WorkItem } from "../src/shared";
 import { isActive } from "../src/domain";
 import { isOnBranch } from "../src/goal-work";
 import { primaryRemote } from "./branch-strategy";
-import { git, now } from "./local";
+import { childEnv } from "./commands";
+import { exec, git, now } from "./local";
 import { mergeOrUndo, type GoalUpdates, type ReadChanges } from "./goal-updates";
 
 /**
@@ -118,6 +119,22 @@ export async function shareBranch(
   };
 }
 
+const networkTimeoutMs = 30_000;
+
+/**
+ * Git talking to the remote: stopped after half a minute and never left waiting for a
+ * password, so a network that hangs can't hold up a worker or the folder's turn.
+ */
+async function remoteGit(cwd: string, args: string[]): Promise<void> {
+  await exec("git", args, {
+    cwd,
+    windowsHide: true,
+    encoding: "utf8",
+    timeout: networkTimeoutMs,
+    env: { ...childEnv(), GIT_TERMINAL_PROMPT: "0" },
+  });
+}
+
 const firstLine = (error: unknown) =>
   ((error as Error).message ?? String(error)).split("\n").find((line) => line.trim())?.trim() ?? "";
 
@@ -125,7 +142,7 @@ const firstLine = (error: unknown) =>
 async function fetchBranch(cwd: string, remote: string, branch: string): Promise<string | undefined> {
   const ref = `refs/remotes/${remote}/${branch}`;
   try {
-    await git(cwd, ["fetch", "-q", remote, `+refs/heads/${branch}:${ref}`]);
+    await remoteGit(cwd, ["fetch", "-q", remote, `+refs/heads/${branch}:${ref}`]);
   } catch (error) {
     if (/couldn't find remote ref|could not find remote ref/i.test((error as Error).message))
       return undefined;
@@ -173,7 +190,7 @@ const isAncestor = (cwd: string, commit: string, of: string) =>
 /** False when the remote refused because the branch moved; anything else is an error. */
 async function push(cwd: string, remote: string, branch: string): Promise<boolean> {
   try {
-    await git(cwd, ["push", "-q", "-u", remote, `HEAD:refs/heads/${branch}`]);
+    await remoteGit(cwd, ["push", "-q", "-u", remote, `HEAD:refs/heads/${branch}`]);
     return true;
   } catch (error) {
     if (/rejected|non-fast-forward|fetch first/i.test((error as Error).message)) return false;
@@ -189,6 +206,8 @@ export interface GoalPublishDependencies {
   updates: Pick<GoalUpdates, "resolveTeamWork">;
   /** Opens the goal's draft pull request once its branch is on the remote, or notes the push on the one it has. */
   pullRequestFor?: (epicId: string) => Promise<void>;
+  /** Runs work when nothing else is entering or changing the project's folders. */
+  exclusive?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>;
 }
 
 /**
@@ -201,6 +220,12 @@ export class GoalPublisher {
   constructor(private deps: GoalPublishDependencies) {}
 
   async workerEnded(task: WorkItem): Promise<void> {
+    const publish = () => this.publish(task);
+    return this.deps.exclusive ? this.deps.exclusive(task.projectId, publish) : publish();
+  }
+
+  /** Whether anyone is editing is read here, with the folder's turn held: a worker let in before it keeps its files. */
+  private async publish(task: WorkItem): Promise<void> {
     const state = this.deps.state();
     const epic = state.epics.find((item) => item.id === task.epicId);
     const project = state.projects.find((item) => item.id === task.projectId);
@@ -215,8 +240,10 @@ export class GoalPublisher {
         state: "held",
         reason: `Publishes when ${running.map((item) => item.identifier).join(" and ")} ${running.length === 1 ? "finishes" : "finish"}.`,
       });
-    const remote = await primaryRemote(folder);
+    // No remote, or a folder that is gone since: there is nowhere to publish from or to.
+    const remote = await primaryRemote(folder).catch(() => undefined);
     if (!remote) return;
+    let revision: string;
     try {
       await commitTaskFiles(folder, await this.finished(onBranch));
       const shared = await shareBranch(folder, { remote, branch: epic.branch });
@@ -228,11 +255,19 @@ export class GoalPublisher {
         });
       }
       if (shared.state === "held") return this.note(epic, shared);
-      await this.note(epic, { state: "published", revision: shared.revision });
-      await this.deps.pullRequestFor?.(epic.id);
+      revision = shared.revision;
     } catch (error) {
-      await this.note(epic, { state: "held", reason: firstLine(error) });
+      return this.note(epic, { state: "held", reason: firstLine(error) });
     }
+    await this.note(epic, { state: "published", revision });
+    // The work is on the remote either way: a pull request that can't be opened says so beside it.
+    await this.deps.pullRequestFor?.(epic.id).catch((error) =>
+      this.note(epic, {
+        state: "published",
+        revision,
+        reason: `The pull request couldn't be opened: ${firstLine(error)}`,
+      }),
+    );
   }
 
   /** The finished tasks on the branch, each with the files its worker changed. */

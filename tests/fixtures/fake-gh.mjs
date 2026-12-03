@@ -23,6 +23,9 @@ if (area === "pr" && action === "view") {
   }
   if (option("--jq") === ".url") process.stdout.write(state.pr.url + "\n");
   else process.stdout.write(JSON.stringify(fields(state.pr)));
+} else if (area === "pr" && action === "create" && state.noDrafts && args.includes("--draft")) {
+  process.stderr.write("pull request create failed: GraphQL: Draft pull requests are not supported in this repository. (createPullRequest)\n");
+  process.exit(1);
 } else if (area === "pr" && action === "create") {
   state.pr = { ...state.created, ...(args.includes("--draft") ? { isDraft: true } : {}) };
   save();

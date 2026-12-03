@@ -293,6 +293,10 @@ export class WorkerManager {
   beforeBranch?: (task: WorkItem) => Promise<void>;
   /** Told when a worker's turn ended and what it changed is recorded. */
   turnEnded?: (task: WorkItem) => Promise<void>;
+  /** Runs work when no worker is being let into the project's folders. */
+  inFolderTurn<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+    return this.workspaces.exclusive(projectId, work);
+  }
   /** Fleet not answering must not stop a goal's workers: say so once and carry on. */
   private noteFleetSilence(task: WorkItem, error: Error) {
     if (this.fleetSilent.has(task.id)) return;

@@ -93,15 +93,22 @@ export class EpicWorkspace {
     project: Project,
     options: { ownedCheckout?: boolean } = {},
   ): Promise<{ epic: Epic; changedBranch: boolean }> {
-    const previous = this.locks.get(project.id) ?? Promise.resolve();
-    const current = previous
-      .catch(() => {})
-      .then(() => this.enter(task, project, options));
-    this.locks.set(project.id, current);
+    return this.exclusive(project.id, () => this.enter(task, project, options));
+  }
+
+  /**
+   * Runs work that enters or changes a project's folders when nothing else is doing so:
+   * a worker being let in, or a goal's finished work being published. One at a time per
+   * project, in the order asked; one that fails doesn't hold up the next.
+   */
+  async exclusive<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.locks.get(projectId) ?? Promise.resolve();
+    const current = previous.catch(() => {}).then(work);
+    this.locks.set(projectId, current);
     try {
       return await current;
     } finally {
-      if (this.locks.get(project.id) === current) this.locks.delete(project.id);
+      if (this.locks.get(projectId) === current) this.locks.delete(projectId);
     }
   }
   private async enter(
