@@ -92,6 +92,15 @@ export function exactRevisionSource(
 export class StartupPublicationTimeout extends Error {}
 /** The same checkout advanced while its current-source certificate was pending. */
 export class SourcePublicationChanged extends Error {}
+/**
+ * The project's finished graph still holds older copies of some files and no
+ * engine job is changing that. Waiting cannot help: queue incremental indexing.
+ */
+export class PublishedGraphBehind extends Error {}
+
+const currentSourceView = (project: Project) =>
+  project.analysisCurrentSource === true ||
+  project.analysisCheckout === "owned-worktree-v1";
 
 /** A stable published epic graph can lag a peer's save without an index job. */
 export function currentSourceNeedsIndex(
@@ -99,10 +108,43 @@ export function currentSourceNeedsIndex(
   project: Project,
   repoId: string,
 ): boolean {
+  return (
+    currentSourceView(project) &&
+    publishedGraphBehindSource(value, project, repoId)
+  );
+}
+
+/**
+ * A project folder's own graph can finish publishing while still holding an
+ * older copy of files that changed while its engine was stopped (a pull or a
+ * merge that startup did not read). No startup publication will arrive for
+ * them. Ordinary incremental indexing catches up; its certificate is still
+ * required before the result is adopted.
+ */
+export function primaryGraphNeedsIndex(
+  value: Json | undefined,
+  project: Project,
+  repoId: string,
+): boolean {
+  return (
+    !currentSourceView(project) &&
+    publishedGraphBehindSource(value, project, repoId)
+  );
+}
+
+const activeEngineJob = (job: Json, repoId: string) =>
+  !!job &&
+  typeof job === "object" &&
+  job.repo_id === repoId &&
+  ["pending", "running", "paused"].includes(job.status);
+
+function publishedGraphBehindSource(
+  value: Json | undefined,
+  project: Project,
+  repoId: string,
+): boolean {
   const boundary = value?._meta?.graph_revision ?? value?.graph_revision;
   return (
-    (project.analysisCurrentSource === true ||
-      project.analysisCheckout === "owned-worktree-v1") &&
     exactRevisionSource(value, project, repoId) &&
     value?.ready === false &&
     value.status === "partial" &&
@@ -575,7 +617,10 @@ export async function waitForPeerIndex(
     );
   };
   let backgroundObserved = false;
+  let lastRevision: Json | undefined;
+  let behind = 0;
   const binding = async (trackedJob = false) => {
+    lastRevision = undefined;
     if (!repoId) {
       const listed = await read("list_indexed_repositories", {});
       const repos = Array.isArray(listed)
@@ -593,6 +638,7 @@ export async function waitForPeerIndex(
       repo_id: repoId,
       branch: requestedBranch,
     });
+    lastRevision = value;
     if (writingSourceRevision(value, project, repoId!))
       return waitForIndexPublication(
         client,
@@ -677,6 +723,20 @@ export async function waitForPeerIndex(
     }
     if (current) break;
     if (await binding()) return repoId!;
+    // Engine jobs can omit their checkout path, so idleness is judged by
+    // repository. Two stable reads in a row rule out a job that just ended.
+    if (
+      usable(repoId) &&
+      primaryGraphNeedsIndex(lastRevision, project, repoId) &&
+      !jobs.some((job) => activeEngineJob(job, repoId!))
+    ) {
+      if (++behind >= 2) {
+        const files = lastRevision?.mismatched_files;
+        throw new PublishedGraphBehind(
+          `Memtrace's code map is older than ${files === 1 ? "1 file" : `${files} files`} in this checkout, and nothing is updating it.`,
+        );
+      }
+    } else behind = 0;
     const acquired =
       typeof response.acquired_at === "string"
         ? Date.parse(response.acquired_at)
