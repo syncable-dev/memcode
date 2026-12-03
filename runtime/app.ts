@@ -1718,6 +1718,12 @@ export async function createRuntime(
           return result.imported;
         },
       }),
+    dataDir: store.dir,
+    engine,
+    // The same follow-up Request fixes sends from task review.
+    sendFollowup: async (taskId, text) => {
+      await handlers.get("review:send")!.handle({ taskId, text });
+    },
   });
   registerPullRequests(register, pullRequests);
   /** Offline, a start does not wait for GitHub's answer. */
@@ -2361,6 +2367,7 @@ export async function createRuntime(
       await linear?.stop();
       await workers.close();
       await codeReviews.close();
+      await pullRequests.close();
       await telemetry.close();
       teamIdentity.cancel();
       await repositories.close();

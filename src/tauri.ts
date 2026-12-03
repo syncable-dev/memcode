@@ -445,6 +445,12 @@ export async function installNativeBridge(): Promise<void> {
       call("epic:open-pull-request", { epicId, ...(url ? { url } : {}) }),
     noticeMerges: (projectId) => call("epic:notice-merges", { projectId }),
     mergePullRequest: (epicId) => call("epic:merge-pull-request", { epicId }),
+    mergeChecks: (epicId, rerun) =>
+      call("epic:merge-checks", { epicId, ...(rerun ? { rerun } : {}) }),
+    requestPullRequestFixes: (epicId, fixes) =>
+      call("epic:pull-request-fixes", { epicId, fixes }),
+    setBuildCommand: (projectId, command) =>
+      call("project:set-build-command", { projectId, command }),
     updateGoalFromBase: (epicId) => call("epic:update-from-base", { epicId }),
     resolveGoalUpdate: (epicId) => call("epic:resolve-update", { epicId }),
     undoGoalUpdate: (epicId) => call("epic:undo-update", { epicId }),
