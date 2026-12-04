@@ -152,8 +152,17 @@ commit: they keep working on the last one that built.
 When teammates changed the same lines, the merge stays in the goal's folder and the
 worker that just finished reconciles it, as **Have a worker resolve it** does for the
 integration branch. The goal is published when that worker ends with no conflict left.
-A file one side deleted or replaced whole cannot be handed to a worker: the merge is
-taken out and the drawer says why.
+
+**A file one side deleted or replaced whole** has nothing inside for a worker to
+combine: you changed a file your team deleted, your team changed one you deleted, or
+both replaced a file that isn't text (`runtime/team-conflicts.ts`). The merge stays in
+the goal's folder, with the rest of your team's changes in, and the goal reads **Choose
+which version to keep** in the acceptance lane and on the Roadmap. The accept drawer
+lists each such file, says what each side did, and offers **Keep mine** and **Take
+theirs**. After the last choice, lines both sides changed in other files go to the
+worker; with none of those, the merge is committed and the goal's work is built and
+published. **Not now** takes your team's changes out again. No worker is asked and no
+worker of another task starts in the goal while a file waits.
 
 Work that isn't committed and that the incoming changes would overwrite holds the
 publish, with the reason in the drawer. Turned off, or on a personal project, nothing

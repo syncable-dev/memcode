@@ -29,6 +29,7 @@
 }
 .accept-headline > div:first-child {
   display: grid;
+  flex: 1 1 240px;
   gap: 2px;
   min-width: 0;
 }
@@ -139,6 +140,59 @@
 .acceptance-publish.ask > div {
   display: flex;
   gap: 8px;
+}
+.acceptance-choices {
+  display: grid;
+  gap: 10px;
+  margin: 4px 30px 0;
+  padding: 12px 14px;
+  border: 1px solid #efdcb4;
+  border-radius: 10px;
+  background: #fdf7ea;
+  font-size: 12px;
+}
+.acceptance-choices p {
+  margin: 0;
+  line-height: 1.5;
+}
+.acceptance-choices ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.acceptance-choices li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+}
+.acceptance-choices li > div:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  max-width: 52ch;
+}
+.acceptance-choices li > div:last-child {
+  display: flex;
+  gap: 6px;
+}
+.acceptance-choices code {
+  font: 12px var(--mono);
+}
+.acceptance-choices small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.acceptance-choices > .text-button {
+  justify-self: start;
 }
 .acceptance-base {
   display: flex;

@@ -514,3 +514,22 @@ test("a goal whose finished work doesn't build needs the person, in the lane and
   });
   assert.deepEqual(pick(only(fixing)), { group: "in-progress", status: "1 task running" });
 });
+
+test("files waiting for a choice of version need the person, not a worker", () => {
+  const waiting = goal("e6", {
+    resolving: {
+      base: "the team's branch",
+      target: TARGET,
+      files: ["tray.rs", "poll.rs"],
+      since: NOW,
+      taskId: "t1",
+      shared: true,
+      choices: [{ file: "tray.rs", mine: "changed", theirs: "deleted" }],
+    },
+  });
+  const item = only(facts({ epics: [waiting] }));
+  assert.deepEqual(pick(item), { group: "needs-you", status: "Choose which version to keep" });
+  assert.equal(item.tone, "warn");
+  assert.match(item.detail ?? "", /tray\.rs/);
+  assert.equal(goalPill(facts({ epics: [waiting] }), "e6").label, "Choose which version to keep");
+});

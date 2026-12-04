@@ -24,7 +24,7 @@ import { isOnBranch, pullRequestOf } from "../goal-work";
 import MessageMarkdown from "./MessageMarkdown";
 import { ChecksStep, ReviewStep, useMergeChecks } from "./PrChecks";
 import { AcceptHeadline, AcceptStepTabs } from "./AcceptSteps";
-import { acceptSteps, stepToOpen, type AcceptStepId } from "../accept-steps";
+import { acceptSteps, choiceReason, stepToOpen, type AcceptStepId } from "../accept-steps";
 import type { MergeOrderLine } from "../review-queue";
 import { Spinner } from "./UI";
 
@@ -114,6 +114,7 @@ function PullRequestContent({
     <PullRequestForm
       plan={plan}
       projectId={epic.projectId}
+      choices={epic.resolving?.choices?.length ?? 0}
       reload={reload}
       notify={notify}
       onCreated={setResult}
@@ -127,6 +128,7 @@ function PullRequestContent({
 function PullRequestForm({
   plan,
   projectId,
+  choices,
   reload,
   notify,
   onCreated,
@@ -138,6 +140,8 @@ function PullRequestForm({
 }: {
   plan: PullRequestPlan;
   projectId: string;
+  /** How many files wait for the person to choose a version, listed above this form. */
+  choices: number;
   reload: () => void;
   notify: (message: string) => void;
   onCreated: (result: PullRequestResult) => void;
@@ -315,13 +319,17 @@ function PullRequestForm({
     </>
   );
   const ready = open && !pendingChanges && !checksLoading && gate.allowed;
-  const reason = !plan.existing
-    ? plan.blocker
-    : pendingChanges
-      ? `${changeSummary(plan)}. Push the update so it can be checked.`
-      : checksLoading
+  // What stops the goal's work from going out at all comes before what is left to push.
+  const reason = choices
+    ? choiceReason(choices)
+    : (plan.blocker ??
+      (!plan.existing
         ? undefined
-        : mergeReason;
+        : pendingChanges
+          ? `${changeSummary(plan)}. Push the update so it can be checked.`
+          : checksLoading
+            ? undefined
+            : mergeReason));
   const steps = acceptSteps({
     hasPullRequest: !!plan.existing,
     tasks: readiness.total,

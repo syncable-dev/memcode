@@ -318,10 +318,12 @@ export class GoalPublisher {
       await commitTaskFiles(folder, await this.finished(onBranch));
       const prepared = await bringInForPush(folder, target);
       if (prepared.state === "conflicts") {
-        await this.deps.updates.resolveTeamWork(epic, task, { ...prepared, folder });
+        const forPerson = await this.deps.updates.resolveTeamWork(epic, task, { ...prepared, folder });
         await this.note(epic, {
           state: "held",
-          reason: `${task.identifier} is bringing in your team's changes.`,
+          reason: forPerson
+            ? `Waiting for you to choose which version of ${forPerson} ${forPerson === 1 ? "file" : "files"} to keep.`
+            : `${task.identifier} is bringing in your team's changes.`,
         });
         return;
       }

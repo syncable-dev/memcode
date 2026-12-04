@@ -217,8 +217,10 @@ function publishing(folder: string, extra: { publish?: boolean } = {}) {
     changed: async () => {},
     askWorker: (item, text) => void asked.push([item.identifier, text]),
     readChanges,
+    // Once the person settled what a worker can't, publishing carries on.
+    teamWorkIn: (item) => publisher.workerEnded(item),
   });
-  const publisher = new GoalPublisher({
+  const publisher: GoalPublisher = new GoalPublisher({
     state: () => state,
     changed: async () => {},
     readChanges,
@@ -606,4 +608,129 @@ test("a revision is built on a clean copy, and a failing command comes back with
 
   assert.equal(await buildRevision({ path: mac, dataDir: data, revision }), undefined);
   assert.equal((await git(mac, ["worktree", "list"])).split("\n").length, 1, "the clean copy is removed");
+});
+
+/* A file one side deleted or replaced whole: the person chooses, nothing is taken out. */
+
+/** The Mac publishes `theirs`; the PC then finishes a task that did `mine`. */
+async function disagreement(
+  t: test.TestContext,
+  theirs: (mac: string) => Promise<string[]>,
+  mine: (pc: string) => Promise<string[]>,
+) {
+  const computers = await twoComputers(t);
+  const { mac, pc } = computers;
+  await commitTaskFiles(mac, [
+    { identifier: "FX-61", title: "Theirs", finishedAt: "2026-12-03T10:00:00Z", files: await theirs(mac) },
+  ]);
+  await shareBranch(mac, { remote: "origin", branch: BRANCH });
+  const f = publishing(pc);
+  const done = f.task("fx-62", await mine(pc), { finishedAt: "2026-12-03T11:00:00Z" });
+  f.state.tasks.push(done);
+  await f.publisher.workerEnded(done);
+  return { ...computers, f, done };
+}
+const deleteTray = async (folder: string) => (await rm(join(folder, "tray.rs")), ["tray.rs"]);
+const changeTray = async (folder: string) => (
+  await writeFile(join(folder, "tray.rs"), "fn tray() { slots(); }\n"), ["tray.rs"]
+);
+const onRemote = (origin: string, file: string) => git(origin, ["show", `refs/heads/${BRANCH}:${file}`]);
+
+test("a file your team deleted and you changed waits for you, with their work still brought in", async (t) => {
+  const { pc, f } = await disagreement(t, deleteTray, changeTray);
+
+  assert.deepEqual(f.epic.resolving?.choices, [{ file: "tray.rs", mine: "changed", theirs: "deleted" }]);
+  assert.deepEqual(f.asked, [], "no worker is asked: there is nothing in the file to reconcile");
+  assert.equal(f.epic.publishing?.state, "held");
+  assert.match(f.epic.publishing?.reason ?? "", /choose which version of 1 file/i);
+  await git(pc, ["rev-parse", "--verify", "-q", "MERGE_HEAD"]);
+});
+
+test("Keep mine keeps the changed file, and the goal is published", async (t) => {
+  const { pc, origin, f } = await disagreement(t, deleteTray, changeTray);
+
+  const result = await f.updates.chooseTeamFile("e6", "tray.rs", "mine");
+
+  assert.deepEqual(result, { left: 0, merged: true });
+  assert.equal(f.epic.resolving, undefined);
+  assert.equal(await readFile(join(pc, "tray.rs"), "utf8"), "fn tray() { slots(); }\n");
+  assert.equal(await onRemote(origin, "tray.rs"), "fn tray() { slots(); }");
+  assert.equal(f.epic.publishing?.state, "published");
+  assert.deepEqual(f.opened, ["e6"]);
+});
+
+test("Take theirs deletes the file as your team did, and the goal is published", async (t) => {
+  const { pc, origin, f } = await disagreement(t, deleteTray, changeTray);
+
+  await f.updates.chooseTeamFile("e6", "tray.rs", "theirs");
+
+  await assert.rejects(readFile(join(pc, "tray.rs"), "utf8"));
+  await assert.rejects(onRemote(origin, "tray.rs"));
+  assert.equal(f.epic.publishing?.state, "published");
+});
+
+test("a file you deleted and your team changed: mine keeps it deleted, theirs brings their version", async (t) => {
+  const kept = await disagreement(t, changeTray, deleteTray);
+  assert.deepEqual(kept.f.epic.resolving?.choices, [{ file: "tray.rs", mine: "deleted", theirs: "changed" }]);
+  await kept.f.updates.chooseTeamFile("e6", "tray.rs", "mine");
+  await assert.rejects(onRemote(kept.origin, "tray.rs"));
+
+  const taken = await disagreement(t, changeTray, deleteTray);
+  await taken.f.updates.chooseTeamFile("e6", "tray.rs", "theirs");
+  assert.equal(await readFile(join(taken.pc, "tray.rs"), "utf8"), "fn tray() { slots(); }\n");
+  assert.equal(await onRemote(taken.origin, "tray.rs"), "fn tray() { slots(); }");
+});
+
+test("a file that isn't text and that both replaced is a choice too", async (t) => {
+  const icon = (bytes: number[]) => async (folder: string) => (
+    await writeFile(join(folder, "tray.rs"), Buffer.from([0, ...bytes])), ["tray.rs"]
+  );
+  const { pc, f } = await disagreement(t, icon([1, 2, 3]), icon([7, 8, 9]));
+  assert.deepEqual(f.epic.resolving?.choices, [{ file: "tray.rs", mine: "changed", theirs: "changed" }]);
+  await f.updates.chooseTeamFile("e6", "tray.rs", "theirs");
+  assert.deepEqual([...(await readFile(join(pc, "tray.rs")))], [0, 1, 2, 3]);
+});
+
+test("after the choice, lines both sides changed in another file go to the worker", async (t) => {
+  const { pc, origin, f, done } = await disagreement(
+    t,
+    async (mac) => {
+      await rm(join(mac, "tray.rs"));
+      await writeFile(join(mac, "poll.rs"), "fn poll() { timeout(); }\n");
+      return ["tray.rs", "poll.rs"];
+    },
+    async (folder) => {
+      await writeFile(join(folder, "tray.rs"), "fn tray() { slots(); }\n");
+      await writeFile(join(folder, "poll.rs"), "fn poll() { retry(); }\n");
+      return ["tray.rs", "poll.rs"];
+    },
+  );
+  assert.deepEqual(f.epic.resolving?.choices?.map((choice) => choice.file), ["tray.rs"]);
+  assert.deepEqual(f.asked, []);
+
+  const result = await f.updates.chooseTeamFile("e6", "tray.rs", "mine");
+
+  assert.deepEqual(result, { left: 0, asked: "FX-62" });
+  assert.equal(f.asked.length, 1);
+  assert.match(f.asked[0][1], /poll\.rs/);
+  assert.doesNotMatch(f.asked[0][1], /tray\.rs/);
+  assert.deepEqual(f.epic.resolving?.files, ["poll.rs"]);
+  assert.equal(f.epic.resolving?.choices, undefined);
+
+  // The worker reconciles the lines and ends; the merge is committed and published.
+  await writeFile(join(pc, "poll.rs"), "fn poll() { timeout(); retry(); }\n");
+  await f.updates.workerEnded(done);
+  await f.publisher.workerEnded(done);
+  assert.equal(await onRemote(origin, "poll.rs"), "fn poll() { timeout(); retry(); }");
+  assert.equal(await onRemote(origin, "tray.rs"), "fn tray() { slots(); }");
+});
+
+test("a file that isn't waiting for a choice can't be chosen, and Undo takes the team's work out again", async (t) => {
+  const { pc, f } = await disagreement(t, deleteTray, changeTray);
+  await assert.rejects(f.updates.chooseTeamFile("e6", "poll.rs", "mine"), /isn't waiting for a choice/);
+
+  await f.updates.undo("e6");
+  assert.equal(f.epic.resolving, undefined);
+  await assert.rejects(git(pc, ["rev-parse", "--verify", "-q", "MERGE_HEAD"]));
+  assert.equal(await readFile(join(pc, "tray.rs"), "utf8"), "fn tray() { slots(); }\n");
 });

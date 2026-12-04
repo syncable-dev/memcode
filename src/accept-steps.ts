@@ -53,6 +53,10 @@ export function acceptSteps(facts: AcceptFacts): AcceptStep[] {
   ];
 }
 
+/** Why the goal waits, said where the files to choose between are listed right above. */
+export const choiceReason = (files: number): string =>
+  `First choose which version of ${files === 1 ? "the file" : `the ${files} files`} above to keep.`;
+
 const needsSomeone: readonly Standing[] = ["bad", "warn"];
 
 /** The step the drawer opens on: the first that needs someone, else Merge when it is ready. */

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceptSteps, stepToOpen, type AcceptFacts } from "../src/accept-steps";
+import { acceptSteps, choiceReason, stepToOpen, type AcceptFacts } from "../src/accept-steps";
 import type { PrReviewResult, ProposedMergeResult } from "../src/pull-request";
 
 const AT = "2026-12-03T10:00:00.000Z";
@@ -98,4 +98,9 @@ test("checks that are still running don't pull the drawer away from Merge's neig
   const steps = acceptSteps(facts({ ready: false, review: review({ state: "running" }) }));
   assert.deepEqual([steps[1].standing, steps[1].text], ["running", "Reviewing the whole PR"]);
   assert.equal(stepToOpen(steps), "review");
+});
+
+test("files waiting for a choice are pointed at, not listed again", () => {
+  assert.equal(choiceReason(1), "First choose which version of the file above to keep.");
+  assert.equal(choiceReason(2), "First choose which version of the 2 files above to keep.");
 });

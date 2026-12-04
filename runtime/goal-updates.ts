@@ -11,6 +11,7 @@ import {
   primaryRemote,
 } from "./branch-strategy";
 import { git, now } from "./local";
+import { keepSide, wholeFileConflicts } from "./team-conflicts";
 
 export type ReadChanges = (task: WorkItem) => Promise<WorkerChanges>;
 
@@ -30,6 +31,8 @@ export interface GoalUpdateDependencies {
   /** Sends a task's worker this as its next instruction. */
   askWorker?: (task: WorkItem, text: string) => void;
   readChanges?: ReadChanges;
+  /** Teammates' work is in, settled by the person alone: the goal can be published. */
+  teamWorkIn?: (task: WorkItem) => Promise<void>;
 }
 export interface GoalUpdateResult {
   merged: boolean;
@@ -52,6 +55,17 @@ export function registerGoalUpdates(register: Register, updates: GoalUpdates) {
     "epic:undo-update",
     z.object({ epicId: z.string().min(1).max(200) }).strict(),
     (input) => updates.undo(input.epicId),
+  );
+  register(
+    "epic:choose-team-file",
+    z
+      .object({
+        epicId: z.string().min(1).max(200),
+        file: z.string().min(1).max(4000),
+        side: z.enum(["mine", "theirs"]),
+      })
+      .strict(),
+    (input) => updates.chooseTeamFile(input.epicId, input.file, input.side),
   );
 }
 
@@ -129,15 +143,17 @@ export class GoalUpdates {
   }
 
   /**
-   * Teammates pushed changes to the same lines of the goal's own branch, and the merge is
-   * in the folder. The worker that just finished there reconciles it: it knows what its
-   * change was for. The merge is committed when that worker ends with no conflict left.
+   * Teammates' work on the goal's own branch was merged in and conflicts; the merge is in
+   * the folder. A file one side deleted or replaced whole waits for the person, who says
+   * which version goes on. Lines both sides changed go to the worker that just finished:
+   * it knows what its change was for. The merge is committed once nothing is left.
+   * Answers how many files wait for the person; with none, the worker has it.
    */
   async resolveTeamWork(
     epic: Epic,
     task: WorkItem,
     merge: { target: string; files: string[]; folder: string },
-  ): Promise<void> {
+  ): Promise<number> {
     const ask = this.deps.askWorker;
     if (!ask) throw new Error("Workers are not available.");
     epic.resolving = {
@@ -149,9 +165,47 @@ export class GoalUpdates {
       folder: merge.folder,
       shared: true,
     };
-    await this.refuseWholeFiles(epic, merge.folder);
-    ask(task, conflictBrief(epic.resolving));
+    const choices = await wholeFileConflicts(merge.folder, merge.files, hasConflict);
+    if (choices.length) epic.resolving.choices = choices;
+    else ask(task, conflictBrief(epic.resolving));
     await this.deps.changed();
+    return choices.length;
+  }
+
+  /**
+   * The person settles a file one side deleted or replaced whole. After the last one,
+   * lines both sides changed in other files go to the worker; with none of those, the
+   * merge is committed and the goal's work goes on to be published.
+   */
+  async chooseTeamFile(
+    epicId: string,
+    file: string,
+    side: "mine" | "theirs",
+  ): Promise<{ left: number; asked?: string; merged?: boolean }> {
+    const epic = this.goal(epicId);
+    const resolving = epic.resolving;
+    const choice = resolving?.choices?.find((item) => item.file === file);
+    if (!resolving || !choice) throw new Error(`${file} isn't waiting for a choice any more.`);
+    const folder = resolving.folder ?? this.target(epicId).worktree;
+    await keepSide(folder, choice, side);
+    const left = resolving.choices!.filter((item) => item !== choice);
+    resolving.files = resolving.files.filter((item) => item !== file);
+    if (left.length) {
+      resolving.choices = left;
+      await this.deps.changed();
+      return { left: left.length };
+    }
+    delete resolving.choices;
+    const task = this.deps.state().tasks.find((item) => item.id === resolving.taskId);
+    if (resolving.files.length) {
+      if (!task || !this.deps.askWorker) throw new Error("Workers are not available.");
+      this.deps.askWorker(task, conflictBrief(resolving));
+      await this.deps.changed();
+      return { left: 0, asked: task.identifier };
+    }
+    await this.commit(epic, folder);
+    if (task) await this.deps.teamWorkIn?.(task);
+    return { left: 0, merged: true };
   }
 
   /** A file deleted on one side, or not text, shows nothing a worker could resolve: the merge is taken out. */
@@ -292,13 +346,19 @@ const isDone = (task: WorkItem) => task.run.state === "finished";
 
 /** What the worker that resolves a merge is told. */
 const conflictBrief = (resolving: NonNullable<Epic["resolving"]>) =>
-  `${resolving.base} was merged into this goal's branch, and it conflicts in ${resolving.files.join(", ")}. Each of those files holds both sides between conflict markers. Edit them so that what this goal does and what ${resolving.base} does both work, and leave no marker behind. Then run the project's tests and fix what the merge broke. Do not run git merge, commit, reset or checkout: MemCode commits the merge when you end.`;
+  `${atStart(resolving)} was merged into this goal's branch, and it conflicts in ${resolving.files.join(", ")}. Each of those files holds both sides between conflict markers. Edit them so that what this goal does and what ${resolving.base} does both work, and leave no marker behind. Then run the project's tests and fix what the merge broke. Do not run git merge, commit, reset or checkout: MemCode commits the merge when you end.`;
 
 /** Why work on the branch waits while the base is being brought in. */
 export const stillResolving = (resolving: NonNullable<Epic["resolving"]>) =>
-  resolving.files.length
-    ? `${resolving.base} is being brought into this goal and conflicts in ${resolving.files.join(", ")}. Wait for the worker that resolves it, or undo it on the Roadmap.`
-    : `${resolving.base} is being brought into this goal. It is done in a moment.`;
+  resolving.choices?.length
+    ? `${atStart(resolving)} is being brought into this goal, and ${resolving.choices.map((choice) => choice.file).join(", ")} ${resolving.choices.length === 1 ? "waits" : "wait"} for you to choose which version to keep. Choose where you accept the goal, or undo it there.`
+    : resolving.files.length
+      ? `${atStart(resolving)} is being brought into this goal and conflicts in ${resolving.files.join(", ")}. Wait for the worker that resolves it, or undo it where you accept the goal.`
+      : `${atStart(resolving)} is being brought into this goal. It is done in a moment.`;
+
+/** What is brought in, where it begins a sentence: a branch keeps its own spelling. */
+const atStart = (resolving: NonNullable<Epic["resolving"]>) =>
+  resolving.shared ? "Your team's branch" : resolving.base;
 
 /** Whether a file still holds what Git leaves for a person to resolve. */
 async function hasConflict(path: string): Promise<boolean> {

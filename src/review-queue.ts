@@ -128,6 +128,15 @@ function openItem(facts: ReviewFacts, goal: Epic): ReviewItem | undefined {
     ...(open ? { pullRequest } : {}),
     ...fields,
   });
+  // A file one side deleted or replaced whole: only a person can say which version goes on.
+  const choices = goal.resolving?.choices ?? [];
+  if (choices.length)
+    return item({
+      group: "needs-you",
+      status: "Choose which version to keep",
+      tone: "warn",
+      detail: `You and your team disagree about ${choices.map((choice) => choice.file).join(", ")}.`,
+    });
   // Finished work that doesn't build stays on this computer until someone fixes it.
   if (goal.publishing?.state === "broken" && !goal.resolving && !readiness.active)
     return item({

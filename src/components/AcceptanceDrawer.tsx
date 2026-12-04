@@ -76,6 +76,7 @@ export function AcceptanceDrawer({ goal, project, state, openTask, notify, close
         ) : (
           <>
             <PublishAtFinish project={project} goal={goal} state={state} notify={notify} />
+            <TeamFileChoices goal={goal} notify={notify} />
             <BringBaseIn goal={goal} tasks={facts.tasks} notify={notify} />
             <PullRequestPanel
               epic={goal}
@@ -359,6 +360,88 @@ function publishingLine(project: Project, publishing: Epic["publishing"]): strin
   return [`Published for your team at ${at}.`, checked, publishing.reason].filter(Boolean).join(" ");
 }
 
+type TeamFileChoice = NonNullable<NonNullable<Epic["resolving"]>["choices"]>[number];
+
+/** What each side did with the file, and what each button would do about it. */
+function whatEachDid(choice: TeamFileChoice): string {
+  if (choice.mine === "changed" && choice.theirs === "deleted")
+    return "You changed it and your team deleted it. Keep mine keeps the file. Take theirs deletes it.";
+  if (choice.mine === "deleted" && choice.theirs === "changed")
+    return "You deleted it and your team changed it. Keep mine keeps it deleted. Take theirs brings their version back.";
+  return "You and your team both replaced it. Each button keeps that side's version.";
+}
+
+/**
+ * Files you and your team disagree about as a whole: one of you deleted or replaced it,
+ * so there is nothing inside for a worker to combine. You say which version goes on.
+ */
+function TeamFileChoices({ goal, notify }: { goal: Epic; notify: (message: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const choices = goal.resolving?.choices ?? [];
+  if (!choices.length) return null;
+  const act = async (work: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await work();
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const choose = (file: string, side: "mine" | "theirs") =>
+    act(async () => {
+      const result = await window.memcode.chooseTeamFile(goal.id, file, side);
+      if (result.merged) notify("Your team's changes are in. This goal's work is on its way to them.");
+      else if (result.asked) notify(`${result.asked}'s worker is combining the rest.`);
+    });
+  return (
+    <section className="acceptance-choices" aria-label="Files to choose a version of">
+      <p>
+        <strong>
+          {choices.length === 1
+            ? "You and your team disagree about one file."
+            : `You and your team disagree about ${choices.length} files.`}
+        </strong>{" "}
+        Choose which version goes on. Your team's other changes are already in.
+      </p>
+      <ul>
+        {choices.map((choice) => (
+          <li key={choice.file}>
+            <div>
+              <code>{choice.file}</code>
+              <small>{whatEachDid(choice)}</small>
+            </div>
+            <div>
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() => void choose(choice.file, "mine")}
+              >
+                Keep mine
+              </button>
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() => void choose(choice.file, "theirs")}
+              >
+                Take theirs
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <button
+        className="text-button"
+        disabled={busy}
+        onClick={() => void act(() => window.memcode.undoGoalUpdate(goal.id))}
+      >
+        Not now: take my team's changes out again
+      </button>
+    </section>
+  );
+}
+
 /**
  * Another goal merged files this one also changes. Its base comes in before it merges;
  * when the two changed the same lines, a worker of this goal resolves them.
@@ -378,6 +461,8 @@ function BringBaseIn({
   const mine = tasks.filter((task) => task.epicId === goal.id);
   const running = mine.some(isActive);
   const files = goal.resolving?.files ?? conflicts;
+  // Files that wait for the person's choice come first: no worker is asked before that.
+  if (goal.resolving?.choices?.length) return null;
   if (!goal.updateNeeded && !files.length) return null;
   const act = async (work: () => Promise<void>) => {
     setBusy(true);

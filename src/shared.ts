@@ -431,6 +431,15 @@ export interface Epic {
     folder?: string;
     /** What is brought in is teammates' work on the goal's own branch, not its base. */
     shared?: boolean;
+    /**
+     * Files one side deleted or replaced whole, waiting for the person to say which
+     * version goes on. No worker is asked while any is left.
+     */
+    choices?: Array<{
+      file: string;
+      mine: "changed" | "deleted";
+      theirs: "changed" | "deleted";
+    }>;
   };
   /**
    * On a project that publishes at finish: how the goal's branch stands on the remote.
@@ -1132,6 +1141,12 @@ export interface MemCodeAPI extends CodeReviewAPI {
   }>;
   /** Takes an update that still conflicts out again. */
   undoGoalUpdate(epicId: string): Promise<void>;
+  /** Settles a file one side deleted or replaced whole: this computer's version or the team's. */
+  chooseTeamFile(
+    epicId: string,
+    file: string,
+    side: "mine" | "theirs",
+  ): Promise<{ left: number; asked?: string; merged?: boolean }>;
   /** What Git on this computer says about each open goal's branch. */
   goalStandings(
     projectId: string,

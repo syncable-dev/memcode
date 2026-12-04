@@ -138,6 +138,12 @@ Not chosen:
   most twice in a row; the pull request's proposed-merge check reuses the result while
   the base has nothing newer (`builtBeforeSharing` in `runtime/pr-checks.ts`).
 
+- 2026-12-04: a file one side deleted or replaced whole, when teammates' work is brought
+  in, is the person's choice (**Keep mine** or **Take theirs**) in the accept drawer,
+  where it used to end in "merge it yourself" (`runtime/team-conflicts.ts`,
+  `GoalUpdates.chooseTeamFile`). After the last choice the worker gets what is left, or
+  the merge is committed and the goal goes on to be built and published.
+
 ## Where it can still stall or mislead
 
 - **Work that builds but is wrong.** Decision 8 catches what the build and test command
@@ -147,9 +153,11 @@ Not chosen:
 - **A cold build per publish.** The clean copy has no build cache, so each finished
   task costs a full build (minutes for a large Rust or TypeScript project) before
   teammates see it.
-- **A file one side deleted or renamed and the other changed.** A worker is not asked;
-  the publish is held with "merge it yourself", which is a dead end for someone who
-  doesn't use Git.
+- **Bringing the integration branch in** still refuses a file one side deleted or
+  replaced whole ("merge it yourself"). Teammates' work on the goal's own branch asks
+  the person instead; the same choice has not been given to **Bring main into this goal**.
+- **A renamed file** arrives as a delete and an add. The person is asked about the
+  deleted path; nothing tells them it lives on under another name.
 - **A long-running worker holds the goal's other finished tasks** on that computer:
   they are published only when the folder is quiet.
 - **Work that isn't committed and overlaps incoming changes** (a failed or stopped

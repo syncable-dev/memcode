@@ -1794,6 +1794,8 @@ export async function createRuntime(
     changed,
     readChanges: readGoalChanges,
     askWorker,
+    // Declared below; called only once a person has settled a merge.
+    teamWorkIn: (task) => goalPublisher.workerEnded(task),
     refreshGraph: async (epicId) => {
       const task = state().tasks.find(
         (item) => item.epicId === epicId && item.run.analysisProjectId,
