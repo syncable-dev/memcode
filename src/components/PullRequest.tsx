@@ -220,6 +220,11 @@ function PullRequestForm({
     mergeError ??
     (checksLoading ? "Reading the pull request's latest commits first…" : gate.reason);
   const pendingChanges = plan.uncommitted.length > 0 || plan.ahead > 0;
+  // With nothing left to push, the pull request's own text can still be sent once it was edited.
+  const textEdited =
+    !!plan.existing &&
+    (drafts.title !== plan.title || drafts.description !== plan.description);
+  const canSend = !plan.existing || pendingChanges || textEdited;
   const changeAttribution = (include: boolean) =>
     window.memcode
       .setHandoffAttribution(include ? "include" : "omit")
@@ -227,7 +232,7 @@ function PullRequestForm({
   const { readiness } = plan;
   const actions = (
     <div className="pr-actions">
-      {(!plan.existing || pendingChanges) && (
+      {canSend && (
         <button
           className={"button " + (open ? "secondary" : "primary")}
           disabled={
@@ -239,7 +244,11 @@ function PullRequestForm({
           onClick={() => void create()}
         >
           {busy && !open && <Spinner size={12} />}
-          {plan.existing ? "Push updates" : "Create pull request"}
+          {!plan.existing
+            ? "Create pull request"
+            : pendingChanges
+              ? "Push updates"
+              : "Update pull request"}
         </button>
       )}
       {open && plan.status?.needsBase && (
@@ -455,7 +464,7 @@ function PullRequestForm({
       {step === "merge" && (
         <>
           {fields}
-          {plan.steps.length > 0 && (
+          {canSend && plan.steps.length > 0 && (
             <div className="pr-steps">
               <strong>When you click {plan.existing ? "Update" : "Create"}</strong>
               <ol>

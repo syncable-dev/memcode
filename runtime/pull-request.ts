@@ -82,6 +82,9 @@ interface RepositoryFacts {
   github?: GitHubRepository;
   base: string;
   uncommitted: string[];
+  /** Commits on the branch that its base lacks: whether the goal has any work. */
+  work: number;
+  /** Those of them the remote doesn't have yet: all of them until the branch is pushed. */
   ahead: number;
 }
 
@@ -798,7 +801,7 @@ function blockerFor(
     return openConflicts === 1
       ? "Resolve 1 open Fleet decision first."
       : `Resolve ${openConflicts} open Fleet decisions first.`;
-  if (!facts.uncommitted.length && !facts.ahead)
+  if (!facts.uncommitted.length && !facts.work)
     return `There are no changes on ${facts.branch} yet.`;
   return undefined;
 }
@@ -838,6 +841,10 @@ async function inspectRepository(
     : undefined;
   const base =
     epic.baseBranch ?? (await detectBranchStrategy(cwd, findCli)).base;
+  const work = exists
+    ? await commitsAhead(cwd, branch, await baseRef(cwd, remote, base, epic))
+    : 0;
+  const published = remote ? `refs/remotes/${remote}/${branch}` : undefined;
   return {
     branch,
     exists,
@@ -846,9 +853,11 @@ async function inspectRepository(
     github: remoteUrl ? githubRepository(remoteUrl) : undefined,
     base,
     uncommitted: current ? await changedPaths(cwd) : [],
-    ahead: exists
-      ? await commitsAhead(cwd, branch, await baseRef(cwd, remote, base, epic))
-      : 0,
+    work,
+    ahead:
+      exists && published && (await refExists(cwd, published))
+        ? await commitsAhead(cwd, branch, published)
+        : work,
   };
 }
 

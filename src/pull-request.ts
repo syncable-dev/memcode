@@ -84,6 +84,7 @@ export interface PullRequestPlan {
   base: string;
   current: boolean;
   uncommitted: string[];
+  /** Commits the remote doesn't have yet. */
   ahead: number;
   remote?: string;
   github?: GitHubRepository;

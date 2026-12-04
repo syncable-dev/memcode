@@ -343,6 +343,28 @@ test("an epic that is not checked out skips the commit and pushes its existing c
   }
 });
 
+test("commits the remote already has are not counted as left to push", async () => {
+  const f = await fixture();
+  try {
+    await f.service.create({
+      epicId: "e1",
+      title: "t",
+      description: "d",
+      commitMessage: "Epic work",
+    });
+    const pushed = await f.service.plan("e1");
+    assert.equal(pushed.ahead, 0, "everything is on the remote");
+    assert.equal(pushed.blocker, undefined, "pushed work is still the goal's work");
+
+    await writeFile(join(f.repo, "later.ts"), "export {};\n");
+    await git(f.repo, ["add", "-A"]);
+    await git(f.repo, ["commit", "-m", "Later work"]);
+    assert.equal((await f.service.plan("e1")).ahead, 1, "only the commit made since");
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
 test("an epic with no work yet explains why there is nothing to open", async () => {
   const f = await fixture();
   try {
