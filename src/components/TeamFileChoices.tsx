@@ -63,7 +63,7 @@ export function TeamFileChoices({ goal, notify }: { goal: Epic; notify: (message
   const pick = async (file: string, side: Side, redo: boolean) => {
     const result = await window.memcode.chooseTeamFile(goal.id, file, side, redo);
     if (result.merged) notify("Merged. Pushing it to your team.");
-    else if (result.redoing) notify(`${result.asked} is redoing the change.`);
+    else if (result.redoing) notify(`Sent to ${result.asked} to redo.`);
     else if (result.asked) notify(`${result.asked} is merging the rest.`);
   };
   const toldAbout = (file: string) => advice?.files.find((item) => item.file === file);
