@@ -445,6 +445,8 @@ export interface Epic {
      * needed: a worker redoes that change before the merge is committed.
      */
     redo?: Array<{ file: string; kept: "mine" | "theirs" }>;
+    /** What the folder held when a worker was asked to redo, as one hash: unchanged means not redone. */
+    redoFrom?: string;
   };
   /**
    * On a project that publishes at finish: how the goal's branch stands on the remote.
@@ -1157,6 +1159,8 @@ export interface MemCodeAPI extends CodeReviewAPI {
     side: "mine" | "theirs",
     redo?: boolean,
   ): Promise<{ left: number; asked?: string; merged?: boolean; redoing?: boolean }>;
+  /** Commits a merge as picked, without the change a worker was to redo. */
+  mergeWithoutRedo(epicId: string): Promise<void>;
   /**
    * What each side did with the files waiting for a choice. `history` answers at once
    * from Git; `model` also asks the worker runtime's model which version to keep.

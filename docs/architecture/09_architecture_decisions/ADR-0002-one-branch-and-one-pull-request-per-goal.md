@@ -170,9 +170,14 @@ Not chosen:
   what a worker then does; pressing the suggested button settles the file, keeps the
   merge open and sends the dropped change, as a diff, to the worker of the task that
   made it (`GoalUpdates.chooseTeamFile` with `redo`, `resolving.redo`). The merge is
-  committed when that worker ends. No task is made for it. Seen in the desktop app up
-  to the suggestion and the waiting state; the button was not pressed there, so no
-  worker redid anything outside the tests.
+  committed when that worker ends. No task is made for it. A worker that ends with the
+  folder exactly as it found it has not redone the change: the merge stays open, with
+  **Ask again**, **Merge without it** and **Undo** (`resolving.redoFrom`, a hash of the
+  folder taken when the worker was asked). Run once for real through the runtime's own
+  merge code with Codex as the worker: it put the change into the moved file and
+  restored its call, and the merge was committed and pushed. Not run through the app's
+  worker screen: on a scratch project the Memtrace engine never verified the branch, so
+  the worker did not start there.
 
 ## Where it can still stall or mislead
 
@@ -199,9 +204,9 @@ Not chosen:
 - **A redo is only offered with a suggestion.** With no worker runtime connected, or
   when the person picks the other button, the dropped change is not redone and nothing
   says so afterwards.
-- **A worker that redoes a change is not checked beyond the build.** It ends, the merge
-  is committed and built; whether the change landed in the right place is for the code
-  review of the pull request.
+- **A worker that redoes a change is only checked for having changed something**, and
+  by the build. Whether the change landed in the right place is for the code review of
+  the pull request.
 - **A suggestion is a model's reading** of each side's change to that one file, cut at
   12,000 characters a side, and of the commits that made it. It has not seen the rest
   of the code, and nobody checks it.

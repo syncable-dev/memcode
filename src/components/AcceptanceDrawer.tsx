@@ -404,6 +404,16 @@ function BringBaseIn({
                 {busy && <Spinner size={11} />}
                 {goal.resolving ? "Ask again" : "Have a worker resolve it"}
               </button>
+              {redo.length > 0 && !files.length && (
+                <button
+                  className="button secondary"
+                  disabled={busy || running}
+                  title="Commits the merge as you picked it. The change is not redone."
+                  onClick={() => void act(() => window.memcode.mergeWithoutRedo(goal.id))}
+                >
+                  Merge without it
+                </button>
+              )}
               {goal.resolving && (
                 <button
                   className="button secondary"

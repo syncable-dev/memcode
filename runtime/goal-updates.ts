@@ -1,4 +1,5 @@
-import { access, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, copyFile, readFile, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { AppState, Epic, WorkItem } from "../src/shared";
@@ -11,7 +12,7 @@ import {
   primaryRemote,
 } from "./branch-strategy";
 import { redoWaitingLine } from "../src/team-work";
-import { git, now } from "./local";
+import { childEnv, exec, git, now } from "./local";
 import { keepSide, wholeFileConflicts } from "./team-conflicts";
 
 export type ReadChanges = (task: WorkItem) => Promise<WorkerChanges>;
@@ -56,6 +57,11 @@ export function registerGoalUpdates(register: Register, updates: GoalUpdates) {
     "epic:undo-update",
     z.object({ epicId: z.string().min(1).max(200) }).strict(),
     (input) => updates.undo(input.epicId),
+  );
+  register(
+    "epic:merge-without-redo",
+    z.object({ epicId: z.string().min(1).max(200) }).strict(),
+    (input) => updates.mergeWithoutRedo(input.epicId),
   );
   register(
     "epic:choose-team-file",
@@ -114,8 +120,9 @@ export class GoalUpdates {
     if (epic.resolving) {
       const { resolving } = epic;
       const left = await this.left(resolving, worktree);
-      // Without a marker it is resolved only if the worker got to its end.
-      if (!left.length && tasks.some((task) => task.id === resolving.taskId && isDone(task))) {
+      // Without a marker it is resolved only if the worker got to its end, and redid what it was to redo.
+      const ended = tasks.some((task) => task.id === resolving.taskId && isDone(task));
+      if (!left.length && ended && !(await notRedone(resolving, worktree))) {
         await this.commit(epic, worktree);
         return { merged: true, savedWork };
       }
@@ -242,6 +249,7 @@ export class GoalUpdates {
     const worker = (await this.whoChanged(epic, redone)) ?? task;
     if (!worker || !this.deps.askWorker) throw new Error("Workers are not available.");
     resolving.taskId = worker.id;
+    if (redone.length) resolving.redoFrom = await heldIn(folder);
     this.deps.askWorker(worker, await finishBrief(resolving, folder));
     // "Waiting for you to pick a version" is over; the goal's merge says what goes on now.
     if (resolving.shared && epic.publishing?.state === "held") delete epic.publishing.reason;
@@ -261,7 +269,11 @@ export class GoalUpdates {
       `${whole.join(", ")}: one side deleted or replaced the whole file, so a worker cannot resolve it. Nothing was changed. Merge ${resolving.base} into ${epic.branch ?? "the goal's branch"} yourself, then go on here.`,
     );
   }
-  /** A worker's turn ended: a base it was bringing in is committed once nothing conflicts. */
+  /**
+   * A worker's turn ended: what it was bringing in is committed once nothing conflicts.
+   * A worker that was to redo a change and left the folder as it found it has not redone
+   * it: the merge stays open, for the person to ask again, undo it or merge without it.
+   */
   async workerEnded(task: WorkItem): Promise<void> {
     const epic = this.deps.state().epics.find((item) => item.id === task.epicId);
     if (!epic?.resolving || epic.resolving.taskId !== task.id || !task.run.workspace)
@@ -270,7 +282,19 @@ export class GoalUpdates {
     if (left.length) {
       epic.resolving.files = left;
       await this.deps.changed();
-    } else if (isDone(task)) await this.commit(epic, task.run.workspace);
+    } else if (isDone(task) && !(await notRedone(epic.resolving, task.run.workspace)))
+      await this.commit(epic, task.run.workspace);
+  }
+  /** The person drops the change a worker was to redo: the merge is committed as picked. */
+  async mergeWithoutRedo(epicId: string): Promise<void> {
+    const epic = this.goal(epicId);
+    const { resolving } = epic;
+    if (!resolving?.redo?.length || resolving.choices?.length || resolving.files.length)
+      throw new Error("This goal has nothing waiting to be redone.");
+    this.assertIdle(epicId);
+    const task = this.deps.state().tasks.find((item) => item.id === resolving.taskId);
+    await this.commit(epic, resolving.folder ?? this.target(epicId).worktree);
+    if (task) await this.deps.teamWorkIn?.(task);
   }
   async undo(epicId: string): Promise<void> {
     const epic = this.goal(epicId);
@@ -470,6 +494,31 @@ const atStart = (resolving: NonNullable<Epic["resolving"]>) =>
 async function hasConflict(path: string): Promise<boolean> {
   const text = await readFile(path, "utf8").catch(() => "");
   return /^<{7}(?: |\r?$)/m.test(text) && /^>{7}(?: |\r?$)/m.test(text);
+}
+
+/** A worker was to redo a change and the folder is exactly as it was when it was asked. */
+async function notRedone(resolving: Resolving, folder: string): Promise<boolean> {
+  if (!resolving.redo?.length || !resolving.redoFrom) return false;
+  return (await heldIn(folder)) === resolving.redoFrom;
+}
+
+/**
+ * Everything the folder holds, tracked or new, as one hash. It is taken through a copy
+ * of Git's index, so the merge's own index is left as it is. Nothing when Git can't say.
+ */
+async function heldIn(folder: string): Promise<string | undefined> {
+  const index = await gitPath(folder, "index");
+  const copy = `${index}.memcode-${randomUUID()}`;
+  const withCopy = { cwd: folder, windowsHide: true, env: { ...childEnv(), GIT_INDEX_FILE: copy } };
+  try {
+    await copyFile(index, copy);
+    await exec("git", ["add", "-A"], withCopy);
+    return (await exec("git", ["write-tree"], { ...withCopy, encoding: "utf8" })).stdout.trim();
+  } catch {
+    return undefined;
+  } finally {
+    await rm(copy, { force: true }).catch(() => undefined);
+  }
 }
 
 async function gitPath(cwd: string, name: string): Promise<string> {

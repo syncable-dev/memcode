@@ -176,9 +176,12 @@ file is settled as picked, the merge stays open, and the worker of the task that
 the dropped change gets that change as a diff with the instruction to redo it in the
 code as it is now (`GoalUpdates.chooseTeamFile` with `redo`). No new task is made. The
 merge is committed when that worker ends, then built and published like any other; the
-goal reads **Redoing your change** until then. If the worker stops, the drawer offers
-**Ask again** and **Undo**. Pressing the other button, or picking with no suggestion,
-redoes nothing. With no runtime connected, or when the model can't tell (two pictures
+goal reads **Redoing your change** until then. Pressing the other button, or picking
+with no suggestion, redoes nothing.
+
+A worker that stops, or ends with the folder exactly as it found it, has not redone the
+change. The merge then stays open and nothing is pushed, and the drawer offers **Ask
+again**, **Merge without it** (your decision to drop the change after all) and **Undo**. With no runtime connected, or when the model can't tell (two pictures
 with nothing in the history between them), there is no suggestion and the choice is
 yours as before. After the last choice, lines both sides
 changed in other files go to the worker; with none of those, the merge is committed and

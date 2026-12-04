@@ -811,6 +811,40 @@ test("a redo whose worker stopped can be asked for again, or undone with the res
   assert.equal(await readFile(join(pc, "tray.rs"), "utf8"), "fn tray() { slots(); }\n");
 });
 
+test("a worker that ends without changing anything has not redone it: nothing is merged or pushed", async (t) => {
+  const { pc, origin, f, done } = await disagreement(t, moveTray, changeTray);
+  await f.updates.chooseTeamFile("e6", "tray.rs", "theirs", true);
+
+  // The worker ends its turn, and the folder is as it was when it was asked.
+  await f.updates.workerEnded(done);
+  await f.publisher.workerEnded(done);
+
+  assert.deepEqual(f.epic.resolving?.redo, [{ file: "tray.rs", kept: "theirs" }]);
+  await git(pc, ["rev-parse", "--verify", "-q", "MERGE_HEAD"]);
+  assert.equal(await onRemote(origin, "widget.rs"), "fn widget() { rows(); }", "your change is not dropped behind your back");
+
+  // Asking again sends the change once more instead of calling the merge done.
+  const again = await f.updates.resolveWithWorker("e6");
+  assert.deepEqual([again.merged, again.asked], [false, "FX-62"]);
+  assert.equal(f.asked.length, 2);
+});
+
+test("Merge without it is the person's way to drop the change after all", async (t) => {
+  const { pc, origin, f, done } = await disagreement(t, moveTray, changeTray);
+  await f.updates.chooseTeamFile("e6", "tray.rs", "theirs", true);
+  await f.updates.workerEnded(done);
+
+  await f.updates.mergeWithoutRedo("e6");
+
+  assert.equal(f.epic.resolving, undefined);
+  await assert.rejects(git(pc, ["rev-parse", "--verify", "-q", "MERGE_HEAD"]));
+  await assert.rejects(onRemote(origin, "tray.rs"));
+  assert.equal(await onRemote(origin, "widget.rs"), "fn widget() { rows(); }");
+  assert.equal(f.epic.publishing?.state, "published");
+
+  await assert.rejects(f.updates.mergeWithoutRedo("e6"), /nothing waiting to be redone/i);
+});
+
 test("a file that isn't waiting for a choice can't be chosen, and Undo takes the team's work out again", async (t) => {
   const { pc, f } = await disagreement(t, deleteTray, changeTray);
   await assert.rejects(f.updates.chooseTeamFile("e6", "poll.rs", "mine"), /isn't waiting for a choice/);
