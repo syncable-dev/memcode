@@ -218,7 +218,7 @@ function PullRequestForm({
   });
   const mergeReason =
     mergeError ??
-    (checksLoading ? "Reading the pull request's latest commits first…" : gate.reason);
+    (checksLoading ? "Reading the latest commits…" : gate.reason);
   const pendingChanges = plan.uncommitted.length > 0 || plan.ahead > 0;
   // With nothing left to push, the pull request's own text can still be sent once it was edited.
   const textEdited =
@@ -335,7 +335,7 @@ function PullRequestForm({
       (!plan.existing
         ? undefined
         : pendingChanges
-          ? `${changeSummary(plan)}. Push the update so it can be checked.`
+          ? `${changeSummary(plan)}.`
           : checksLoading
             ? undefined
             : mergeReason));
@@ -463,8 +463,7 @@ function PullRequestForm({
       )}
       {step === "merge" && plan.writtenElsewhere && (
         <p className="pr-waiting">
-          Your team wrote this pull request's title and description. Open it on GitHub to
-          read or change them.
+          Your team wrote the title and description. Edit them on GitHub.
         </p>
       )}
       {step === "merge" && !plan.writtenElsewhere && (
@@ -487,10 +486,9 @@ function PullRequestForm({
 }
 
 function headline(plan: PullRequestPlan, ready: boolean, reason?: string): string {
-  if (!plan.existing)
-    return plan.blocker ? "Not ready for a pull request" : "Ready for a pull request";
+  if (!plan.existing) return plan.blocker ? "Not ready yet" : "Ready for a pull request";
   if (ready) return "Ready to merge";
-  return reason ? "Not ready to merge yet" : "Checking the pull request";
+  return reason ? "Not ready yet" : "Checking…";
 }
 
 /** Preview first, like GitHub: people judge the PR by how it will read. */

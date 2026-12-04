@@ -302,7 +302,7 @@ export class PullRequestService {
       blocker: epic.resolving
         ? stillResolving(epic.resolving)
         : onlyElsewhere
-          ? `${facts.branch} isn't on the remote yet: this goal's code is still on a teammate's computer.`
+          ? "Not pushed yet: this goal's code is still on a teammate's computer."
           : blockerFor(facts, readiness.active, receipt.openConflicts),
       notice: facts.remote
         ? undefined

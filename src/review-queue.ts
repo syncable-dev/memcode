@@ -135,15 +135,15 @@ function openItem(facts: ReviewFacts, goal: Epic): ReviewItem | undefined {
   if (choices.length)
     return item({
       group: "needs-you",
-      status: "Choose which version to keep",
+      status: "Pick a version",
       tone: "warn",
-      detail: `You and your team disagree about ${choices.map((choice) => choice.file).join(", ")}.`,
+      detail: `You and your team both changed ${choices.map((choice) => choice.file).join(", ")}.`,
     });
   // Finished work that doesn't build stays on this computer until someone fixes it.
   if (goal.publishing?.state === "broken" && !goal.resolving && !readiness.active)
     return item({
       group: "needs-you",
-      status: "Build fails, not shared yet",
+      status: "Build fails, not pushed",
       tone: "danger",
       ...(goal.publishing.reason ? { detail: goal.publishing.reason } : {}),
     });
@@ -174,7 +174,7 @@ function openItem(facts: ReviewFacts, goal: Epic): ReviewItem | undefined {
   if (findings)
     return item({
       group: "needs-you",
-      status: `${plural(findings, "finding")} to decide`,
+      status: plural(findings, "finding"),
       tone: "warn",
       findings,
     });
@@ -206,7 +206,7 @@ function readyToOpen(
     group: "needs-you",
     status: "Ready to review",
     tone: "ok",
-    detail: "Your team's work. Opening it gets its code from the remote onto this computer.",
+    detail: "Your team's work.",
   };
 }
 
@@ -234,7 +234,7 @@ function blockerOf(
       detail: `GitHub reports that PR #${github.number} conflicts with ${base}.`,
     };
   if (built?.state === "failed")
-    return { group: "needs-you", status: "Build of the merge failed", tone: "danger" };
+    return { group: "needs-you", status: "Build failed", tone: "danger" };
   if (goal.updateNeeded?.files.length)
     return {
       group: "needs-you",

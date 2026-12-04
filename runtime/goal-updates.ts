@@ -349,12 +349,14 @@ const conflictBrief = (resolving: NonNullable<Epic["resolving"]>) =>
   `${atStart(resolving)} was merged into this goal's branch, and it conflicts in ${resolving.files.join(", ")}. Each of those files holds both sides between conflict markers. Edit them so that what this goal does and what ${resolving.base} does both work, and leave no marker behind. Then run the project's tests and fix what the merge broke. Do not run git merge, commit, reset or checkout: MemCode commits the merge when you end.`;
 
 /** Why work on the branch waits while the base is being brought in. */
-export const stillResolving = (resolving: NonNullable<Epic["resolving"]>) =>
-  resolving.choices?.length
-    ? `${atStart(resolving)} is being brought into this goal, and ${resolving.choices.map((choice) => choice.file).join(", ")} ${resolving.choices.length === 1 ? "waits" : "wait"} for you to choose which version to keep. Choose where you accept the goal, or undo it there.`
-    : resolving.files.length
-      ? `${atStart(resolving)} is being brought into this goal and conflicts in ${resolving.files.join(", ")}. Wait for the worker that resolves it, or undo it where you accept the goal.`
-      : `${atStart(resolving)} is being brought into this goal. It is done in a moment.`;
+export const stillResolving = (resolving: NonNullable<Epic["resolving"]>) => {
+  const choices = resolving.choices ?? [];
+  if (choices.length)
+    return `${choices.map((choice) => choice.file).join(", ")} ${choices.length === 1 ? "waits" : "wait"} for you to pick a version, where you accept the goal.`;
+  return resolving.files.length
+    ? `${atStart(resolving)} is being merged in and conflicts in ${resolving.files.join(", ")}. Wait for its worker, or undo it where you accept the goal.`
+    : `${atStart(resolving)} is being merged in. Try again in a moment.`;
+};
 
 /** What is brought in, where it begins a sentence: a branch keeps its own spelling. */
 const atStart = (resolving: NonNullable<Epic["resolving"]>) =>

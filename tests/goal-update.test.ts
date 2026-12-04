@@ -187,7 +187,7 @@ test("a worker that knows the files is asked to resolve a conflict, and the merg
     assert.deepEqual(f.epic.resolving?.files, ["app.ts"]);
     assert.match(f.asked[0][1], /conflicts in app\.ts[\s\S]*Do not run git merge, commit/);
     assert.match(await readFile(join(f.goal, "app.ts"), "utf8"), /<<<<<<<[\s\S]*>>>>>>>/);
-    await assert.rejects(f.updates.updateFromBase("e1"), /being brought into this goal/);
+    await assert.rejects(f.updates.updateFromBase("e1"), /is being merged in/);
 
     // It ends without having finished: nothing is committed and it can be asked again.
     const head = await git(f.goal, ["rev-parse", "HEAD"]);

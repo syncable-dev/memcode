@@ -445,7 +445,7 @@ test("a teammate's goal that isn't on the remote yet says where its code is", as
 
     assert.equal(
       (await reviewer.service.plan("goal")).blocker,
-      `${author.goal.branch} isn't on the remote yet: this goal's code is still on a teammate's computer.`,
+      "Not pushed yet: this goal's code is still on a teammate's computer.",
     );
   } finally {
     await t.end();

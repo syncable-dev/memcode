@@ -147,7 +147,7 @@ Not chosen:
 - 2026-12-04: decision 5 for a teammate's code, and reviewing a goal that was never run
   here. A card in review that no worker ran here counts as shipping with the goal's
   branch (`shipsWith`), so the goal reads **Ready to review**. Opening it fetches the
-  branch (`getPublishedBranch`) and adopts the pull request. **Fix here** on a finding
+  branch (`getPublishedBranch`) and adopts the pull request. **Fix** on a finding
   starts a new task in the goal on the reviewer's computer (`PrChecks.fixHere`); nobody
   else's worker is run. Accepting there finishes teammates' cards in review too. Seen in
   the desktop app on test data with a stand-in for GitHub; the new task's worker was not

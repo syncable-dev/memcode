@@ -99,7 +99,7 @@ export async function bringInForPush(
     } catch (error) {
       return {
         state: "held",
-        reason: `Work here that isn't committed yet is in the way of your team's changes: ${firstLine(error)}`,
+        reason: `Uncommitted work here is in the way of your team's changes: ${firstLine(error)}`,
       };
     }
     if (conflicts.length) return { state: "conflicts", files: conflicts, target: theirs };
@@ -279,7 +279,7 @@ export class GoalPublisher {
         await this.deps.pullRequestFor?.(candidate.epic.id).catch((error) =>
           this.note(candidate.epic, {
             ...candidate.epic.publishing!,
-            reason: `The pull request couldn't be opened: ${firstLine(error)}`,
+            reason: `The pull request didn't open: ${firstLine(error)}`,
           }),
         );
       return;
@@ -308,7 +308,7 @@ export class GoalPublisher {
     if (running.length) {
       await this.note(epic, {
         state: "held",
-        reason: `Publishes when ${running.map((item) => item.identifier).join(" and ")} ${running.length === 1 ? "finishes" : "finish"}.`,
+        reason: `Pushes when ${running.map((item) => item.identifier).join(" and ")} ${running.length === 1 ? "finishes" : "finish"}.`,
       });
       return;
     }
@@ -324,7 +324,7 @@ export class GoalPublisher {
         await this.note(epic, {
           state: "held",
           reason: forPerson
-            ? `Waiting for you to choose which version of ${forPerson} ${forPerson === 1 ? "file" : "files"} to keep.`
+            ? `Waiting for you to pick a version of ${forPerson} ${forPerson === 1 ? "file" : "files"}.`
             : `${task.identifier} is bringing in your team's changes.`,
         });
         return;

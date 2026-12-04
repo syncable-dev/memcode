@@ -68,7 +68,7 @@ Grouped by status, the **Ready for acceptance** lane is the merge queue
 (`acceptanceGroups` in `src/review-queue.ts`, `src/components/Board.tsx`):
 
 - A goal's cards stack under one header that says how its pull request stands, for
-  example **PR #6 · Ready to merge**, **PR #6 · 2 findings to decide**, **Ready for a pull
+  example **PR #6 · Ready to merge**, **PR #6 · 2 findings**, **Ready for a pull
   request** or **1 task still running**.
 - Goals that need you come first. A goal set to merge after another sits right under it
   and reads **Merges after EP-06**.
@@ -84,15 +84,12 @@ words how it stands, and the drawer opens on the first one that needs someone:
 1. **What ships**: every task in the pull request with its own code review result and
    changes. **Send back** on a task sends your note to its worker and moves the card
    back to **In progress**.
-2. **Code review**: Memtrace's review of the whole pull request. **Fix now** on a finding
-   sends it to the worker of the task that changed the file (the one that finished last
-   when several did, and the task that worked last on this computer when none did; you
-   can pick another). The finding then says whose worker is fixing it, and that it is
-   fixed once that worker has finished. A task whose worker is someone else's reads
-   **Ask _name_** instead: the request waits for them to allow it. Where the project
-   publishes each goal's work, a teammate's code is fixed on your own computer:
-   **Fix here** starts a new task in the goal for it, and **or ask _name_** beside it
-   still sends it to their worker.
+2. **Code review**: the review of the whole pull request. Each finding has one button,
+   **Fix**, and **Fix all** takes every finding that can be fixed from this computer.
+   MemCode picks who fixes it; the finding then says which task is on it, and when it
+   is fixed. Where only a teammate's worker has the code, the button reads
+   **Ask _name_** and the request waits for them to allow it. How the review was run
+   (who reviewed, which commits) is under **Details**.
 3. **Checks**: the build of the proposed merge, GitHub's checks and approvals, and the
    goals that change the same files, with the choices for them.
 4. **Merge**: the pull request's title and description, and the steps the button takes.
@@ -131,11 +128,11 @@ this happens when a task's worker finishes (`runtime/goal-publish.ts`):
    publishes nothing.
 2. What teammates pushed to the goal's branch meanwhile is fetched and merged in. A
    running worker's files never change under it, which is why this waits for a quiet
-   moment: the drawer then reads "Publishes when FX-63 finishes."
+   moment: the drawer then reads "Pushes when FX-63 finishes."
 3. **Only work that builds is shared.** The project's build and test command runs on
    the result, on a clean temporary copy of that exact commit (`runtime/goal-build.ts`),
    so workers go on in the goal's folder meanwhile. With no command set, the work is
-   shared unchecked and the drawer says "Not built first".
+   shared unchecked and the drawer says "Pushed · not built first".
 4. The commit that was built is pushed. A push the remote refuses because teammates
    pushed meanwhile is followed by bringing their work in and building again, up to
    three times. Nothing is forced and nothing published is rewritten.
@@ -159,13 +156,14 @@ integration branch. The goal is published when that worker ends with no conflict
 **A file one side deleted or replaced whole** has nothing inside for a worker to
 combine: you changed a file your team deleted, your team changed one you deleted, or
 both replaced a file that isn't text (`runtime/team-conflicts.ts`). The merge stays in
-the goal's folder, with the rest of your team's changes in, and the goal reads **Choose
-which version to keep** in the acceptance lane and on the Roadmap. The accept drawer
-lists each such file, says what each side did, and offers **Keep mine** and **Take
-theirs**. After the last choice, lines both sides changed in other files go to the
-worker; with none of those, the merge is committed and the goal's work is built and
-published. **Not now** takes your team's changes out again. No worker is asked and no
-worker of another task starts in the goal while a file waits.
+the goal's folder, with the rest of your team's changes in, and the goal reads **Pick a
+version** in the acceptance lane and on the Roadmap. The accept drawer lists each such
+file, says what each side did, and offers **Keep mine** and **Take theirs**; each
+button's tooltip says what it does to the file. After the last choice, lines both sides
+changed in other files go to the worker; with none of those, the merge is committed and
+the goal's work is built and published. **Decide later** takes your team's changes out
+again. No worker is asked and no worker of another task starts in the goal while a file
+waits.
 
 ### Review a teammate's goal on your own computer
 
@@ -177,7 +175,7 @@ project's repository (`getPublishedBranch` in `runtime/pull-request.ts`); no fol
 changes branch. MemCode then finds the pull request your teammate's computer opened,
 lists the cards that ship with it, and runs the code review and the proposed merge on
 this computer. You can accept and merge it, which moves your teammates' cards in review
-to **Done** too, or fix a finding with **Fix here**.
+to **Done** too, or fix a finding with **Fix**.
 
 The **Merge** step shows no title or description for such a goal: your team wrote them,
 and they are read and changed on GitHub. A goal whose branch isn't on the remote yet
@@ -379,31 +377,35 @@ of it is left, and records the pull request's number and merge commit on it.
 
 ### Checks before merge
 
-Once the pull request is open, the drawer shows three results under **Before you merge**
+Once the pull request is open, the drawer shows three results in its **Code review** and
+**Checks** steps
 (`runtime/pr-checks.ts`, `src/components/PrChecks.tsx`). Each has its own state:
-running, passed, found N, failed, or **Could not run** with the reason and **Retry**.
+running, passed, N findings, failed, or **Couldn't run** with the reason and **Retry**.
+What a person acts on is in the row; the commits, the command and the reviewer's notes
+are under **Details**.
 The review and the proposed merge run when the pull request opens, after a push from
 the drawer, and when the drawer opens on a head commit they haven't seen. Each records
 the head and base commits it read.
 
-- **Memtrace PR review** reviews the whole pull request, every commit since it left the
+- **Whole pull request** reviews the whole pull request, every commit since it left the
   target, on a clean temporary checkout of the pushed head under MemCode's data folder,
   removed afterwards. Uncommitted edits in the goal's folder never reach it. MemCode
   asks the engine's GitHub reviewer (`review_github_pr`) with posting off, so nothing is
   written to GitHub. When that can't run, for example because the Memtrace GitHub App
   isn't installed on the repository, MemCode's own review of the diff from where the
-  branch left the target (`merge-base...head`) stands in, and the row says which ran
+  branch left the target (`merge-base...head`) stands in, and **Details** says which ran
   and why (`runtime/pr-review.ts`). Both report findings of medium severity and up.
   Checks across modules are off in both, because the code graph follows the goal's
   working folder rather than that exact commit.
-- **Build and tests on the proposed merge** checks out the target's tip in another
+- **Build and tests** checks out the target's tip in another
   temporary checkout and runs `git merge --no-commit --no-ff` with the pull request's
   head, with Git hooks off. Conflicts are named by file. A clean merge is built with the
   project's **Build and test command**, run without a shell and stopped after 20
-  minutes. The row shows the command, its exit code, how long it took, the two commits
-  it tested and the end of its output (`runtime/pr-git.ts`, `runtime/pr-command.ts`).
-  With no command set, the row says nothing was built and offers the setting.
-- **GitHub merge status** is GitHub's answer: drafts, required reviews, required
+  minutes. A failed build shows the command, how it ended and the end of its output;
+  the two commits it tested and how long it took are under **Details**
+  (`runtime/pr-git.ts`, `runtime/pr-command.ts`). With no command set, the row reads
+  **Not built** and offers the setting.
+- **GitHub** is GitHub's answer: drafts, required reviews, required
   checks, conflicts and branch rules. Checks GitHub doesn't require are shown but don't
   block.
 
@@ -423,21 +425,24 @@ it waits for, says so in the same place.
 
 ### Fix a finding from the PR review
 
-**Fix now** on a finding sends it to a worker (`fixTarget` in `src/pull-request.ts`): the
-one task in the goal that edited its file, by the task's recorded edits, or the one
-task whose scope covers it. When several tasks qualify, the one whose worker finished
-last gets it; when none does, the task that worked last on this computer. A worker here
-is preferred to someone else's, and you can pick another task beside the button. **Fix
-all N here** sends every open finding that has a worker on this computer.
+The button on a finding is **Fix**, and MemCode decides who does it (`fixWay` in
+`src/pull-request.ts`), in this order:
 
-**Fix here** is for code no worker on this computer wrote, on a project that publishes
-each goal's work (`fixWay` in `src/pull-request.ts`). It makes one new task in the goal,
-of kind Fix, with the findings as its brief, and starts its worker on this computer
-(`PrChecks.fixHere` in `runtime/pr-checks.ts`). Nobody else's worker is asked or run.
-The task works in the goal's folder here, which joins the goal's published branch, and
-when it finishes its fix is built and pushed to the same pull request like any other
-task's. **Fix all N here** sends several findings to one such task. If its worker can't
-start, the card stays on the board to start by hand and the message says why.
+1. **The task's own worker**, when it ran on this computer (`fixTarget`): the one task
+   that edited the file, by its recorded edits or its scope. When several qualify, the
+   one whose worker finished last; when none does, the task that worked last here.
+2. **A new task on this computer**, when the code is a teammate's and the project
+   publishes each goal's work. It is made in the goal, of kind Fix, with the findings
+   as its brief, and its worker starts at once (`PrChecks.fixHere` in
+   `runtime/pr-checks.ts`). It works in the goal's folder here, which joins the goal's
+   published branch, and its fix is built and pushed to the same pull request like any
+   other task's. Nobody else's worker is asked or run. If its worker can't start, the
+   card stays on the board and the message says why.
+3. **The teammate's worker**, when neither applies: the button reads **Ask _name_** and
+   the request waits for them to allow it.
+
+**Fix all** sends every finding that the first two can take. Those for a new task go to
+one task together.
 
 Each task gets one follow-up through the same queue as **Request fixes** in task
 review, naming the review, the commits it read and each finding, and asking for the fix

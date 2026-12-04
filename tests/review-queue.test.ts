@@ -126,7 +126,7 @@ test("review findings nobody has sent to a worker are the person's to decide", (
     }),
   );
   assert.equal(item.group, "needs-you");
-  assert.equal(item.status, "2 findings to decide");
+  assert.equal(item.status, "2 findings");
   assert.equal(item.tone, "warn");
   assert.equal(item.findings, 2);
 });
@@ -195,7 +195,7 @@ test("conflicts and a failed build of the merge need the person", () => {
   );
   assert.deepEqual(
     pick(only(facts({ pullRequests: [pr("e6", { proposedMerge: built({ state: "failed", exitCode: 1 }) })] }))),
-    { group: "needs-you", status: "Build of the merge failed" },
+    { group: "needs-you", status: "Build failed" },
   );
   assert.deepEqual(
     pick(
@@ -497,14 +497,14 @@ test("a goal whose finished work doesn't build needs the person, in the lane and
     },
   });
   const withoutPr = facts({ epics: [broken], pullRequests: [] });
-  assert.deepEqual(pick(only(withoutPr)), { group: "needs-you", status: "Build fails, not shared yet" });
+  assert.deepEqual(pick(only(withoutPr)), { group: "needs-you", status: "Build fails, not pushed" });
   assert.equal(only(withoutPr).tone, "danger");
   assert.match(only(withoutPr).detail ?? "", /Open T1/);
-  assert.equal(goalPill(withoutPr, "e6").label, "Build fails, not shared yet");
+  assert.equal(goalPill(withoutPr, "e6").label, "Build fails, not pushed");
   // The pull request shows older work: what is new and broken is what needs someone.
-  assert.equal(only(facts({ epics: [broken] })).status, "Build fails, not shared yet");
+  assert.equal(only(facts({ epics: [broken] })).status, "Build fails, not pushed");
   const [group] = acceptanceGroups(withoutPr, withoutPr.tasks as WorkItem[]);
-  assert.equal(group.status, "Build fails, not shared yet");
+  assert.equal(group.status, "Build fails, not pushed");
 
   // While its worker is fixing it, it is in progress like any running task.
   const fixing = facts({
@@ -528,10 +528,10 @@ test("files waiting for a choice of version need the person, not a worker", () =
     },
   });
   const item = only(facts({ epics: [waiting] }));
-  assert.deepEqual(pick(item), { group: "needs-you", status: "Choose which version to keep" });
+  assert.deepEqual(pick(item), { group: "needs-you", status: "Pick a version" });
   assert.equal(item.tone, "warn");
   assert.match(item.detail ?? "", /tray\.rs/);
-  assert.equal(goalPill(facts({ epics: [waiting] }), "e6").label, "Choose which version to keep");
+  assert.equal(goalPill(facts({ epics: [waiting] }), "e6").label, "Pick a version");
 });
 
 test("a teammate's goal with cards in review can be opened to review, where goals publish", () => {

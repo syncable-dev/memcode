@@ -30,7 +30,7 @@ test("a pull request with nothing left reads ready in every step and opens on Me
   assert.deepEqual(brief(facts()), [
     "What ships: ok · 3 tasks",
     "Code review: ok · No findings",
-    "Checks: ok · Build of the merge passed",
+    "Checks: ok · Build passed",
     "Merge: ok · Ready",
   ]);
   assert.equal(stepToOpen(acceptSteps(facts())), "merge");
@@ -51,7 +51,7 @@ test("findings nobody sent to a worker hold the Code review step, and the drawer
   const steps = acceptSteps(input);
   assert.deepEqual(
     [steps[1].standing, steps[1].text],
-    ["warn", "1 finding to decide"],
+    ["warn", "1 finding"],
   );
   assert.equal(stepToOpen(steps), "review");
 });
@@ -64,14 +64,14 @@ test("work that isn't pushed yet holds the first step", () => {
 
 test("a failed build or a goal to wait for holds the Checks step", () => {
   const failed = acceptSteps(facts({ ready: false, proposedMerge: built({ state: "failed" }) }));
-  assert.deepEqual([failed[2].standing, failed[2].text], ["bad", "Build of the merge failed"]);
+  assert.deepEqual([failed[2].standing, failed[2].text], ["bad", "Build failed"]);
   assert.equal(stepToOpen(failed), "checks");
   const waits = acceptSteps(
     facts({ ready: false, mergeOrder: { standing: "warn", text: "After EP-06" } }),
   );
   assert.deepEqual([waits[2].standing, waits[2].text], ["warn", "After EP-06"]);
   const first = acceptSteps(facts({ mergeOrder: { standing: "ok", text: "First · 1 goal follows" } }));
-  assert.equal(first[2].text, "Build of the merge passed · First · 1 goal follows");
+  assert.equal(first[2].text, "Build passed · First · 1 goal follows");
 });
 
 test("before the pull request exists, the last step is the pull request itself", () => {
@@ -82,8 +82,8 @@ test("before the pull request exists, the last step is the pull request itself",
     steps.map((step) => `${step.label}: ${step.standing} · ${step.text}`),
     [
       "What ships: ok · 3 tasks",
-      "Code review: none · After the pull request opens",
-      "Checks: none · After the pull request opens",
+      "Code review: none · After it opens",
+      "Checks: none · After it opens",
       "Pull request: none · Not opened yet",
     ],
   );
@@ -96,11 +96,11 @@ test("before the pull request exists, the last step is the pull request itself",
 
 test("checks that are still running don't pull the drawer away from Merge's neighbours", () => {
   const steps = acceptSteps(facts({ ready: false, review: review({ state: "running" }) }));
-  assert.deepEqual([steps[1].standing, steps[1].text], ["running", "Reviewing the whole PR"]);
+  assert.deepEqual([steps[1].standing, steps[1].text], ["running", "Reviewing…"]);
   assert.equal(stepToOpen(steps), "review");
 });
 
 test("files waiting for a choice are pointed at, not listed again", () => {
-  assert.equal(choiceReason(1), "First choose which version of the file above to keep.");
-  assert.equal(choiceReason(2), "First choose which version of the 2 files above to keep.");
+  assert.equal(choiceReason(1), "Pick a version of the file above first.");
+  assert.equal(choiceReason(2), "Pick a version of the 2 files above first.");
 });

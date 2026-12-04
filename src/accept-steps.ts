@@ -55,7 +55,7 @@ export function acceptSteps(facts: AcceptFacts): AcceptStep[] {
 
 /** Why the goal waits, said where the files to choose between are listed right above. */
 export const choiceReason = (files: number): string =>
-  `First choose which version of ${files === 1 ? "the file" : `the ${files} files`} above to keep.`;
+  `Pick a version of ${files === 1 ? "the file" : `the ${files} files`} above first.`;
 
 const needsSomeone: readonly Standing[] = ["bad", "warn"];
 
@@ -74,24 +74,24 @@ function shipsPart(facts: AcceptFacts): Part {
   return { standing: "ok", text: plural(facts.tasks, "task") };
 }
 
-const afterOpening: Part = { standing: "none", text: "After the pull request opens" };
+const afterOpening: Part = { standing: "none", text: "After it opens" };
 
 function reviewPart(facts: AcceptFacts): Part {
   if (!facts.hasPullRequest) return afterOpening;
   const { review, status } = facts;
   if (status?.review === "changes-requested")
     return { standing: "warn", text: "Changes requested on GitHub" };
-  if (review?.state === "running") return { standing: "running", text: "Reviewing the whole PR" };
+  if (review?.state === "running") return { standing: "running", text: "Reviewing…" };
   if (review?.state === "found") {
     const open = review.findings.filter((finding) => !review.fixes?.[finding.id]).length;
     return open
-      ? { standing: "warn", text: `${plural(open, "finding")} to decide` }
-      : { standing: "ok", text: "Findings sent to workers" };
+      ? { standing: "warn", text: plural(open, "finding") }
+      : { standing: "ok", text: "Being fixed" };
   }
   if (review?.state === "passed") return { standing: "ok", text: "No findings" };
   if (review?.state === "unavailable") return { standing: "none", text: "Couldn't run" };
   if (status?.review === "review-required")
-    return { standing: "warn", text: "Approval required on GitHub" };
+    return { standing: "warn", text: "Needs approval on GitHub" };
   return { standing: "none", text: "Not run yet" };
 }
 
@@ -104,16 +104,16 @@ function checksPart(facts: AcceptFacts): Part {
       standing: "bad",
       text: built.conflicts?.length
         ? `Conflicts in ${plural(built.conflicts.length, "file")}`
-        : "Build of the merge failed",
+        : "Build failed",
     };
   if (github === "failing") return { standing: "bad", text: "GitHub checks failing" };
-  if (built?.state === "running") return { standing: "running", text: "Building the merge" };
+  if (built?.state === "running") return { standing: "running", text: "Building…" };
   if (github === "pending") return { standing: "running", text: "GitHub checks running" };
-  if (built?.state === "passed") return { standing: "ok", text: "Build of the merge passed" };
+  if (built?.state === "passed") return { standing: "ok", text: "Build passed" };
   if (built?.state === "unavailable")
     return {
       standing: "none",
-      text: built.needsCommand ? "No build command yet" : "Build of the merge didn't run",
+      text: built.needsCommand ? "No build command" : "Build didn't run",
     };
   if (github === "passing") return { standing: "ok", text: "GitHub checks passing" };
   return { standing: "none", text: "Not run yet" };

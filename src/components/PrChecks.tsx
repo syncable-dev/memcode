@@ -15,16 +15,17 @@ import {
   fixWay,
   formatCommand,
   gitHubRow,
+  mergeAbout,
   parseCommandLine,
-  plural,
   proposedMergeRow,
+  reviewAbout,
   reviewRow,
-  shortSha,
   type FixCandidate,
   type PrCheckKind,
   type PrCheckRow,
   type PrChecksView,
   type PrFinding,
+  type PrFixesResult,
   type PrReviewResult,
   type ProposedMergeResult,
   type PullRequestStatus,
@@ -113,14 +114,13 @@ function StaleNotice({ checks }: { checks: MergeChecks }) {
   const problem = checks.error ?? checks.view?.error;
   if (!problem || !(checks.review || checks.proposedMerge)) return null;
   return (
-    <p className="pr-notice">
-      Couldn't read the pull request's latest commits: {problem} The results below may
-      be older.
+    <p className="pr-notice" title={problem}>
+      The latest commits couldn't be read, so these results may be old.
     </p>
   );
 }
 
-/** The Code review step: Memtrace's review of the whole pull request, and its findings. */
+/** The Code review step: the review of the whole pull request, and its findings. */
 export function ReviewStep({
   checks,
   epicId,
@@ -135,27 +135,232 @@ export function ReviewStep({
   openTask?: (taskId: string) => void;
 }) {
   const problem = checks.error ?? checks.view?.error;
+  const review = checks.review;
+  const fixes = useFixes(checks, epicId, notify);
   return (
     <section className="pr-checks" aria-label="Code review of the whole pull request">
       <StaleNotice checks={checks} />
       <CheckRow
-        title="Memtrace PR review"
-        row={reviewRow(checks.review, problem)}
+        title="Whole pull request"
+        row={reviewRow(review, problem)}
         busy={checks.loading}
         onRun={() => checks.run("review")}
+        about={review && review.state !== "running" ? reviewAbout(review, base) : []}
+        actions={
+          fixes.fixable.length > 1 && (
+            <button
+              className="button secondary small"
+              disabled={!!fixes.sending}
+              onClick={() => void fixes.send(fixes.fixable, "all")}
+            >
+              {fixes.sending === "all" && <Spinner size={11} />}
+              Fix all
+            </button>
+          )
+        }
       >
-        <ReviewDetails
-          review={checks.review}
-          base={base}
-          tasks={checks.tasks}
-          canFixHere={!!checks.view?.canFixHere}
-          settled={!!checks.view}
-          epicId={epicId}
-          notify={notify}
-          openTask={openTask}
-        />
+        {review?.state === "found" && (
+          <ul className="pr-findings">
+            {review.findings.map((finding) => (
+              <FindingItem
+                key={finding.id}
+                finding={finding}
+                fix={review.fixes?.[finding.id]}
+                fixes={fixes}
+                tasks={checks.tasks}
+                openTask={openTask}
+              />
+            ))}
+          </ul>
+        )}
       </CheckRow>
     </section>
+  );
+}
+
+type Fixes = ReturnType<typeof useFixes>;
+
+/**
+ * Who fixes each finding, and sending them there. The task's own worker when it ran on
+ * this computer; a new task here when the goal's code is pushed; else the teammate whose
+ * worker has it is asked.
+ */
+function useFixes(checks: MergeChecks, epicId: string, notify: (message: string) => void) {
+  const [sending, setSending] = useState<string>();
+  const review = checks.review;
+  const targetOf = (finding: PrFinding) => fixTarget(finding, checks.tasks);
+  // Until the checks have been read once, whether a new task can fix it isn't known.
+  const wayOf = (finding: PrFinding) =>
+    checks.view ? fixWay(targetOf(finding), !!checks.view.canFixHere) : undefined;
+  const open =
+    review?.state === "found"
+      ? review.findings.filter((finding) => !review.fixes?.[finding.id])
+      : [];
+  const fixable = open.filter((finding) => ["worker", "new-task"].includes(wayOf(finding) ?? ""));
+  /** A finding with no task named goes to a new task on this computer. */
+  const send = async (which: PrFinding[], key: string) => {
+    setSending(key);
+    try {
+      const result = await window.memcode.requestPullRequestFixes(
+        epicId,
+        which.map((finding) => ({
+          findingId: finding.id,
+          ...(wayOf(finding) === "new-task" ? {} : { taskId: targetOf(finding)!.id }),
+        })),
+      );
+      notify(sentMessage(result));
+    } catch (failure) {
+      notify((failure as Error).message);
+    }
+    setSending(undefined);
+  };
+  return { sending, targetOf, wayOf, fixable, send, settled: !!checks.view };
+}
+
+function sentMessage({ sent }: PrFixesResult): string {
+  const held = sent.find((item) => item.notStarted);
+  if (held) return `${held.identifier} didn't start: ${held.notStarted}`;
+  const names = sent.map((item) => item.identifier).join(" and ");
+  return `${names} ${sent.length === 1 ? "is" : "are"} fixing it.`;
+}
+
+const chipTone: Record<PrCheckRow["state"], string> = {
+  running: "pending",
+  passed: "passing",
+  found: "found",
+  failed: "failing",
+  unavailable: "",
+};
+
+function StateIcon({ state }: { state: PrCheckRow["state"] }) {
+  if (state === "passed") return <CircleCheck size={14} />;
+  if (state === "found") return <CircleExclamationPoint size={14} />;
+  if (state === "failed") return <CircleX size={14} />;
+  return <CircleDashed size={14} />;
+}
+
+/** One check: what it is, how it stands, its action, and how it was run for whoever asks. */
+function CheckRow({
+  title,
+  row,
+  busy,
+  onRun,
+  runLabel,
+  actions,
+  about = [],
+  children,
+}: {
+  title: string;
+  row: PrCheckRow;
+  busy: boolean;
+  onRun: () => void;
+  runLabel?: string;
+  actions?: ReactNode;
+  about?: string[];
+  children?: ReactNode;
+}) {
+  const running = row.state === "running";
+  return (
+    <div className={"pr-check " + row.state}>
+      <div className="pr-check-head">
+        {running ? <Spinner size={13} /> : <StateIcon state={row.state} />}
+        <strong>{title}</strong>
+        <span className={"pr-chip " + chipTone[row.state]}>{row.label}</span>
+        {actions}
+        {!running && (
+          <button className="pr-check-run" disabled={busy} onClick={onRun}>
+            <RotateCw size={11} />
+            {runLabel ?? (row.state === "unavailable" ? "Retry" : "Run again")}
+          </button>
+        )}
+      </div>
+      {row.detail && <p className="pr-check-detail">{row.detail}</p>}
+      {children}
+      {about.length > 0 && (
+        <details className="pr-check-about">
+          <summary>Details</summary>
+          {about.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}
+
+const fixWords = {
+  fixing: (name: string) => `${name} is fixing it`,
+  fixed: (name: string) => `Fixed in ${name}`,
+  sent: (name: string) => `Waiting for ${name}`,
+};
+
+/** What a click on the finding's button does, for its tooltip. */
+function fixHint(way: NonNullable<ReturnType<typeof fixWay>>, target?: FixCandidate): string {
+  if (way === "new-task") return "A new task on this computer fixes it, in the same pull request.";
+  if (way === "ask") return `${target?.elsewhere}'s worker fixes it, once they allow it.`;
+  return `${target?.identifier}'s worker fixes it.`;
+}
+
+function FindingItem({
+  finding,
+  fix,
+  fixes,
+  tasks,
+  openTask,
+}: {
+  finding: PrFinding;
+  /** Set once it was sent to a worker. */
+  fix?: { taskId: string; at: string };
+  fixes: Fixes;
+  tasks: FixCandidate[];
+  openTask?: (taskId: string) => void;
+}) {
+  const where = finding.path
+    ? `${finding.path}${finding.line ? `:${finding.line}` : ""}`
+    : "Whole pull request";
+  const target = fixes.targetOf(finding);
+  const way = fixes.wayOf(finding);
+  const fixer = fix && tasks.find((task) => task.id === fix.taskId);
+  const standing = fix && fixStanding(fix, fixer);
+  return (
+    <li className={"pr-finding" + (fix ? " sent" : "")}>
+      <div>
+        <strong>
+          <span className={"pr-severity " + finding.severity}>{finding.severity}</span>
+          {finding.title}
+        </strong>
+        <small>
+          <code>{where}</code>
+        </small>
+        <small>{finding.explanation}</small>
+        {finding.recommendation && <small>{finding.recommendation}</small>}
+      </div>
+      <div className="pr-finding-fix">
+        {fix && standing ? (
+          <button
+            className={"pr-fix-standing " + standing}
+            disabled={!openTask}
+            title="Open the task"
+            onClick={() => openTask?.(fix.taskId)}
+          >
+            {standing === "fixing" && <Spinner size={11} />}
+            {fixWords[standing](fixer?.identifier ?? "a task")}
+          </button>
+        ) : way ? (
+          <button
+            className="button secondary small"
+            disabled={!!fixes.sending}
+            title={fixHint(way, target)}
+            onClick={() => void fixes.send([finding], finding.id)}
+          >
+            {fixes.sending === finding.id && <Spinner size={11} />}
+            {way === "ask" ? `Ask ${target!.elsewhere}` : "Fix"}
+          </button>
+        ) : (
+          fixes.settled && <small>Its worker is on another computer</small>
+        )}
+      </div>
+    </li>
   );
 }
 
@@ -181,12 +386,13 @@ export function ChecksStep({
     <section className="pr-checks" aria-label="Checks before merge">
       <StaleNotice checks={checks} />
       <CheckRow
-        title="Build and tests on the proposed merge"
+        title="Build and tests"
         row={proposedMergeRow(built, base, problem)}
         busy={checks.loading}
         onRun={() => checks.run("merge")}
+        about={built && built.state !== "running" ? mergeAbout(built, base) : []}
       >
-        <MergeDetails built={built} base={base} />
+        <MergeResult built={built} base={base} />
         <BuildCommand
           command={checks.command}
           projectId={projectId}
@@ -196,7 +402,7 @@ export function ChecksStep({
         />
       </CheckRow>
       <CheckRow
-        title="GitHub merge status"
+        title="GitHub"
         row={gitHubRow(status)}
         busy={checks.loading}
         runLabel="Refresh"
@@ -229,352 +435,23 @@ const checkLabels: Record<PullRequestStatus["checks"], string> = {
   none: "No checks",
 };
 
-function CheckRow({
-  title,
-  row,
-  busy,
-  onRun,
-  runLabel,
-  children,
-}: {
-  title: string;
-  row: PrCheckRow;
-  busy: boolean;
-  onRun: () => void;
-  runLabel?: string;
-  children?: ReactNode;
-}) {
-  const running = row.state === "running";
-  return (
-    <div className={"pr-check " + row.state}>
-      <div className="pr-check-head">
-        {running ? <Spinner size={13} /> : <StateIcon state={row.state} />}
-        <strong>{title}</strong>
-        <span className={"pr-chip " + chipTone[row.state]}>{row.label}</span>
-        {!running && (
-          <button disabled={busy} onClick={onRun}>
-            <RotateCw size={11} />
-            {runLabel ?? (row.state === "unavailable" ? "Retry" : "Run again")}
-          </button>
-        )}
-      </div>
-      {row.detail && <p className="pr-check-detail">{row.detail}</p>}
-      {children}
-    </div>
-  );
-}
-
-const chipTone: Record<PrCheckRow["state"], string> = {
-  running: "pending",
-  passed: "passing",
-  found: "found",
-  failed: "failing",
-  unavailable: "",
-};
-
-function StateIcon({ state }: { state: PrCheckRow["state"] }) {
-  if (state === "passed") return <CircleCheck size={14} />;
-  if (state === "found") return <CircleExclamationPoint size={14} />;
-  if (state === "failed") return <CircleX size={14} />;
-  return <CircleDashed size={14} />;
-}
-
-function ReviewDetails({
-  review,
-  base,
-  tasks,
-  canFixHere,
-  settled,
-  epicId,
-  notify,
-  openTask,
-}: {
-  review?: PrReviewResult;
-  base: string;
-  tasks: FixCandidate[];
-  /** A new task on this computer can fix a teammate's code: the goal's work is published. */
-  canFixHere: boolean;
-  /** The checks have been read once, so who can fix a finding is known. */
-  settled: boolean;
-  epicId: string;
-  notify: (message: string) => void;
-  openTask?: (taskId: string) => void;
-}) {
-  /** The task a finding goes to when the person picked another than the suggested one. */
-  const [picked, setPicked] = useState<Record<string, string>>({});
-  const [sending, setSending] = useState<string>();
-  if (!review || review.state === "running" || review.state === "unavailable")
-    return null;
-  const findings = review.state === "found" ? review.findings : [];
-  const targetOf = (finding: PrFinding) =>
-    tasks.find((task) => task.id === picked[finding.id]) ?? fixTarget(finding, tasks);
-  const open = findings.filter((finding) => !review.fixes?.[finding.id]);
-  const wayOf = (finding: PrFinding) => fixWay(targetOf(finding), canFixHere);
-  const fixableHere = open.filter((finding) =>
-    ["worker", "new-task"].includes(wayOf(finding) ?? ""),
-  );
-  const newTasks = fixableHere.some((finding) => wayOf(finding) === "new-task");
-  /** A finding with no task named is fixed by a new task on this computer. */
-  const send = async (which: PrFinding[], key: string, askOwner = false) => {
-    setSending(key);
-    try {
-      const result = await window.memcode.requestPullRequestFixes(
-        epicId,
-        which.map((finding) => ({
-          findingId: finding.id,
-          ...(askOwner || wayOf(finding) !== "new-task"
-            ? { taskId: targetOf(finding)!.id }
-            : {}),
-        })),
-      );
-      const held = result.sent.find((item) => item.notStarted);
-      notify(
-        held
-          ? `${held.identifier} is on the board, but its worker didn't start: ${held.notStarted}`
-          : `${result.sent.map((item) => item.identifier).join(" and ")} ${result.sent.length === 1 ? "is" : "are"} on it. The fix is reviewed again once it is pushed.`,
-      );
-    } catch (failure) {
-      notify((failure as Error).message);
-    }
-    setSending(undefined);
-  };
+/** What the person acts on: the files that conflict, and what a failed build printed. */
+function MergeResult({ built, base }: { built?: ProposedMergeResult; base: string }) {
+  if (!built || built.state === "running") return null;
+  const conflicts = built.conflicts ?? [];
   return (
     <>
-      <p className="pr-check-detail">
-        Reviewed {shortSha(review.headSha)} against {base} at{" "}
-        {shortSha(review.baseSha)}. Medium severity and above.
-      </p>
-      {review.notes?.map((note) => (
-        <p key={note} className="pr-check-detail">
-          {note}
-        </p>
-      ))}
-      {findings.length > 0 && (
-        <>
-          <div className="pr-findings-actions">
-            <span>
-              {!open.length
-                ? "Every finding is with a worker."
-                : newTasks
-                  ? `${plural(open.length, "finding")} to decide. A teammate's code is fixed by a new task on this computer.`
-                  : `${plural(open.length, "finding")} to decide. A fix runs in the task's own worker.`}
-            </span>
-            {fixableHere.length > 1 && (
-              <button
-                className="button secondary small"
-                disabled={!!sending}
-                onClick={() => void send(fixableHere, "all")}
-              >
-                {sending === "all" && <Spinner size={11} />}
-                Fix all {fixableHere.length} here
-              </button>
-            )}
-          </div>
-          <ul className="pr-findings">
-            {findings.map((finding) => (
-              <FindingItem
-                key={finding.id}
-                finding={finding}
-                tasks={tasks}
-                target={targetOf(finding)}
-                way={wayOf(finding)}
-                shared={canFixHere}
-                settled={settled}
-                fix={review.fixes?.[finding.id]}
-                busy={sending === finding.id}
-                disabled={!!sending}
-                onFix={() => void send([finding], finding.id)}
-                onAsk={() => void send([finding], finding.id, true)}
-                onPick={(taskId) =>
-                  setPicked((current) => ({ ...current, [finding.id]: taskId }))
-                }
-                openTask={openTask}
-              />
-            ))}
-          </ul>
-        </>
-      )}
-    </>
-  );
-}
-
-const fixWords = {
-  fixing: (name: string) => `${name}'s worker is fixing it`,
-  fixed: (name: string, shared: boolean) =>
-    shared
-      ? `Fixed by ${name}. Checked again once it is shared`
-      : `Fixed by ${name}. Push the update to check it`,
-  sent: (name: string) => `Sent to ${name}. Waiting for its worker`,
-};
-
-const fixButton = { worker: "Fix now", "new-task": "Fix here" };
-
-/** What a click on the finding's button does, for its tooltip. */
-function fixHint(way: NonNullable<ReturnType<typeof fixWay>>, target?: FixCandidate): string {
-  if (way === "new-task")
-    return "Starts a worker on this computer, as a new task in this goal. Its fix goes to the same pull request.";
-  if (way === "ask")
-    return `Its code is on ${target?.elsewhere}'s computer. The request waits for them to allow it.`;
-  return `Sends it to ${target?.identifier}'s worker, which starts on it now.`;
-}
-
-function FindingItem({
-  finding,
-  tasks,
-  target,
-  way,
-  shared,
-  settled,
-  fix,
-  busy,
-  disabled,
-  onFix,
-  onAsk,
-  onPick,
-  openTask,
-}: {
-  finding: PrFinding;
-  tasks: FixCandidate[];
-  /** The task whose worker would fix it. */
-  target?: FixCandidate;
-  /** How the button fixes it; nothing when nobody here can. */
-  way?: ReturnType<typeof fixWay>;
-  /** The goal's work is pushed when a task finishes. */
-  shared: boolean;
-  /** Who can fix it is known: until then nothing is said about it. */
-  settled: boolean;
-  /** Set once it was sent to a worker. */
-  fix?: { taskId: string; at: string };
-  busy: boolean;
-  disabled: boolean;
-  onFix: () => void;
-  /** Sends it to the teammate's own worker instead, which waits for them to allow it. */
-  onAsk: () => void;
-  onPick: (taskId: string) => void;
-  openTask?: (taskId: string) => void;
-}) {
-  const where = finding.path
-    ? `${finding.path}${finding.line ? `:${finding.line}` : ""}`
-    : "The whole pull request";
-  const fixer = fix && tasks.find((task) => task.id === fix.taskId);
-  const standing = fix && fixStanding(fix, fixer);
-  return (
-    <li className={"pr-finding" + (fix ? " sent" : "")}>
-      <div>
-        <strong>
-          <span className={"pr-severity " + finding.severity}>{finding.severity}</span>
-          {finding.title}
-        </strong>
-        <small>
-          <code>{where}</code>
-        </small>
-        <small>{finding.explanation}</small>
-        {finding.recommendation && <small>{finding.recommendation}</small>}
-      </div>
-      <div className="pr-finding-fix">
-        {fix && standing ? (
-          <button
-            className={"pr-fix-standing " + standing}
-            disabled={!openTask}
-            title="Open the task"
-            onClick={() => openTask?.(fix.taskId)}
-          >
-            {standing === "fixing" && <Spinner size={11} />}
-            {fixWords[standing](fixer?.identifier ?? "a task", shared)}
-          </button>
-        ) : way ? (
-          <>
-            <button
-              className="button secondary small"
-              disabled={disabled}
-              title={fixHint(way, target)}
-              onClick={onFix}
-            >
-              {busy && <Spinner size={11} />}
-              {way === "ask" ? `Ask ${target!.elsewhere}` : fixButton[way]}
-            </button>
-            {way === "new-task" && target?.elsewhere && (
-              <button
-                className="pr-finding-ask"
-                disabled={disabled}
-                title={fixHint("ask", target)}
-                onClick={onAsk}
-              >
-                or ask {target.elsewhere}
-              </button>
-            )}
-            {target && (
-              <label className="pr-finding-route">
-                <select
-                  aria-label={`Worker that fixes ${finding.title}`}
-                  value={target.id}
-                  onChange={(event) => onPick(event.target.value)}
-                >
-                  {tasks.map((task) => (
-                    <option key={task.id} value={task.id}>
-                      {task.identifier} · {task.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </>
-        ) : (
-          settled && <small>No worker has worked on this goal here yet.</small>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function MergeDetails({
-  built,
-  base,
-}: {
-  built?: ProposedMergeResult;
-  base: string;
-}) {
-  if (!built || built.state === "running") {
-    if (built?.command)
-      return (
+      {conflicts.length > 0 && (
         <p className="pr-check-detail">
-          Running <code>{formatCommand(built.command)}</code> on {base}{" "}
-          {shortSha(built.targetSha)} with the pull request {shortSha(built.headSha)}{" "}
-          merged in. It stops after {buildTimeoutMinutes} minutes.
-        </p>
-      );
-    return null;
-  }
-  const tested =
-    built.headSha && built.targetSha
-      ? `${base} ${shortSha(built.targetSha)} with the pull request ${shortSha(built.headSha)} merged in`
-      : undefined;
-  return (
-    <>
-      {built.conflicts && built.conflicts.length > 0 && (
-        <p className="pr-check-detail">
-          Conflicting files: {built.conflicts.slice(0, 10).map((file, index) => (
+          Conflicts with {base} in{" "}
+          {conflicts.slice(0, 10).map((file, index) => (
             <span key={file}>
               {index ? ", " : ""}
               <code>{file}</code>
             </span>
           ))}
-          {built.conflicts.length > 10 ? ` and ${built.conflicts.length - 10} more` : ""}.
-          Bring {base} into this goal to resolve them.
+          {conflicts.length > 10 ? ` and ${conflicts.length - 10} more` : ""}.
         </p>
-      )}
-      {built.command && built.exitCode !== undefined && (
-        <p className="pr-check-detail">
-          Ran <code>{formatCommand(built.command)}</code> on {tested ?? "the proposed merge"}.
-          {" "}
-          {built.timedOut
-            ? "It was stopped at the time limit."
-            : `Exit code ${built.exitCode ?? "unknown"}.`}
-          {built.durationMs !== undefined ? ` Took ${duration(built.durationMs)}.` : ""}
-        </p>
-      )}
-      {!built.command && built.needsCommand && tested && (
-        <p className="pr-check-detail">Git merged {tested} without conflicts.</p>
       )}
       {built.output && (
         <details>
@@ -582,11 +459,6 @@ function MergeDetails({
           <pre className="pr-check-output">{built.output}</pre>
         </details>
       )}
-      {built.notes?.map((note) => (
-        <p key={note} className="pr-check-detail">
-          {note}
-        </p>
-      ))}
     </>
   );
 }
@@ -615,7 +487,7 @@ function BuildCommand({
     return (
       <div className="pr-command">
         <div>
-          Build and test command: <code>{saved}</code>
+          Command: <code>{saved}</code>
           <button className="pr-link" disabled={running} onClick={() => setEditing(true)}>
             Change
           </button>
@@ -636,10 +508,7 @@ function BuildCommand({
   };
   return (
     <label className="pr-command">
-      <span>
-        Build and test command for this project. It runs on the proposed merge,
-        without a shell, for up to {buildTimeoutMinutes} minutes.
-      </span>
+      <span>Build and test command. Runs on the merged code, up to {buildTimeoutMinutes} minutes.</span>
       <div>
         <input
           value={text}
@@ -674,9 +543,4 @@ function BuildCommand({
       {parsed.error && <span className="pr-command-error">{parsed.error}</span>}
     </label>
   );
-}
-
-function duration(ms: number): string {
-  const seconds = Math.round(ms / 1000);
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }

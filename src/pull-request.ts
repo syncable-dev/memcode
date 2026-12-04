@@ -590,29 +590,32 @@ export function reviewRow(
 ): PrCheckRow {
   if (!review)
     return error
-      ? { state: "unavailable", label: "Could not run", detail: error }
+      ? { state: "unavailable", label: "Couldn't run", detail: error }
       : { state: "running", label: "Starting…" };
+  if (review.state === "running") return { state: "running", label: "Reviewing…" };
+  if (review.state === "unavailable")
+    return { state: "unavailable", label: "Couldn't run", detail: review.reason };
+  if (review.state === "passed") return { state: "passed", label: "No findings" };
+  return { state: "found", label: plural(review.findings.length, "finding") };
+}
+
+/** Who reviewed, which commits, and what the reviewer noted: for whoever asks how it was run. */
+export function reviewAbout(
+  review: Pick<PrReviewResult, "reviewer" | "fallbackReason" | "headSha" | "baseSha" | "notes">,
+  base: string,
+): string[] {
   const reviewer =
     review.reviewer === "local"
-      ? `MemCode's own review of the diff stood in. ${review.fallbackReason ?? ""}`.trim()
+      ? ["Reviewed by MemCode on this computer.", withoutRawAnswer(review.fallbackReason)]
+          .filter(Boolean)
+          .join(" ")
       : review.reviewer === "memtrace"
-        ? "Memtrace's PR reviewer, on a clean checkout of the pushed commit."
+        ? "Reviewed by Memtrace on a clean copy of the pushed commit."
         : undefined;
-  if (review.state === "running")
-    return {
-      state: "running",
-      label: "Running…",
-      detail: review.headSha ? `Reviewing ${shortSha(review.headSha)}.` : undefined,
-    };
-  if (review.state === "unavailable")
-    return { state: "unavailable", label: "Could not run", detail: review.reason };
-  if (review.state === "passed")
-    return { state: "passed", label: "No findings", detail: reviewer };
-  return {
-    state: "found",
-    label: `Found ${review.findings.length}`,
-    detail: reviewer,
-  };
+  const commits = review.headSha
+    ? `Commit ${shortSha(review.headSha)} against ${base} at ${shortSha(review.baseSha)}. Medium severity and up.`
+    : undefined;
+  return [reviewer, commits, ...(review.notes ?? [])].filter((line): line is string => !!line);
 }
 
 export function proposedMergeRow(
@@ -622,61 +625,70 @@ export function proposedMergeRow(
 ): PrCheckRow {
   if (!built)
     return error
-      ? { state: "unavailable", label: "Could not run", detail: error }
+      ? { state: "unavailable", label: "Couldn't run", detail: error }
       : { state: "running", label: "Starting…" };
   if (built.state === "running")
-    return {
-      state: "running",
-      label: built.command ? "Building…" : "Merging…",
-      detail: `Merging the pull request into ${base} on this computer.`,
-    };
+    return { state: "running", label: built.command ? "Building…" : "Merging…" };
   if (built.conflicts?.length)
-    return {
-      state: "failed",
-      label: `Conflicts in ${plural(built.conflicts.length, "file")}`,
-      detail: `Git can't merge it into ${base} cleanly.`,
-    };
+    return { state: "failed", label: `Conflicts in ${plural(built.conflicts.length, "file")}` };
   if (built.state === "unavailable")
-    return {
-      state: "unavailable",
-      label: built.needsCommand ? "Merges cleanly · not built" : "Could not run",
-      detail: built.reason,
-    };
+    return built.needsCommand
+      ? { state: "unavailable", label: "Not built" }
+      : { state: "unavailable", label: "Couldn't run", detail: built.reason };
+  if (built.state === "passed") return { state: "passed", label: "Passed" };
   const ran = built.command ? formatCommand(built.command) : "The command";
-  if (built.state === "passed")
-    return {
-      state: "passed",
-      label: "Passed",
-      detail: `Merges cleanly. ${ran} exited 0.`,
-    };
   return {
     state: "failed",
     label: built.timedOut ? "Timed out" : "Failed",
     detail: built.timedOut
-      ? `${ran} didn't finish in ${buildTimeoutMinutes} minutes and was stopped.`
-      : `Merges cleanly, but ${ran} exited ${built.exitCode ?? "without a code"}.`,
+      ? `${ran} was stopped after ${buildTimeoutMinutes} minutes.`
+      : `${ran} exited ${built.exitCode ?? "without a code"}.`,
   };
+}
+
+/** A reason without the JSON a server answered with, which earlier versions stored in it. */
+function withoutRawAnswer(reason?: string): string | undefined {
+  const cut = reason?.replace(/[\s:]*\{.*$/s, "");
+  return cut && cut !== reason ? `${cut}.` : reason;
+}
+
+/** What was built or merged, on which commits, and what was noted: for whoever asks. */
+export function mergeAbout(built: ProposedMergeResult, base: string): string[] {
+  const merged =
+    built.headSha && built.targetSha
+      ? `${base} ${shortSha(built.targetSha)} with the pull request ${shortSha(built.headSha)} merged in`
+      : "the proposed merge";
+  const took = built.durationMs === undefined ? "" : ` Took ${duration(built.durationMs)}.`;
+  const ran =
+    built.command && built.exitCode !== undefined
+      ? `Ran ${formatCommand(built.command)} on ${merged}.${took}`
+      : undefined;
+  const clean =
+    !built.command && built.needsCommand && built.headSha && built.targetSha
+      ? `${base} ${shortSha(built.targetSha)} and the pull request ${shortSha(built.headSha)} merge without conflicts.`
+      : undefined;
+  return [ran, clean, ...(built.notes ?? [])].filter((line): line is string => !!line);
+}
+
+function duration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
 export function gitHubRow(status: PullRequestStatus | undefined): PrCheckRow {
   if (!status)
     return {
       state: "unavailable",
-      label: "Could not run",
-      detail: "Install the GitHub CLI (gh) and sign in to see GitHub's merge status.",
+      label: "Not connected",
+      detail: "Install the GitHub CLI (gh) and sign in.",
     };
   if (status.mergeBlocker)
     return status.checks === "pending" && status.mergeBlocker === "Checks are still running."
-      ? { state: "running", label: "Checks running", detail: status.mergeBlocker }
+      ? { state: "running", label: "Checks running" }
       : { state: "failed", label: "Blocked", detail: status.mergeBlocker };
-  return {
-    state: "passed",
-    label: "Ready",
-    detail: {
-      none: "GitHub would merge it. No checks ran on it.",
-      passing: "GitHub would merge it. Its checks passed.",
-      failing: "GitHub would merge it. Checks that aren't required failed.",
-      pending: "GitHub would merge it. Checks that aren't required are still running.",
-    }[status.checks],
-  };
+  const optional = {
+    failing: "Checks that aren't required failed.",
+    pending: "Checks that aren't required are still running.",
+  }[status.checks as string];
+  return { state: "passed", label: "Ready", ...(optional ? { detail: optional } : {}) };
 }

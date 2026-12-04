@@ -6,6 +6,7 @@ import { isActive } from "../domain";
 import { currentPullRequest, shipsWith } from "../goal-work";
 import { shippedPullRequest } from "../goal-standing";
 import { plural } from "../pull-request";
+import { fileChoice, publishingLine } from "../team-work";
 import { mergeOrderOf, type ReviewFacts } from "../review-queue";
 import { Modal } from "./Dialogs";
 import { GoalOverlap } from "./GoalOverlap";
@@ -316,10 +317,8 @@ function PublishAtFinish({
     return (
       <div className="acceptance-publish ask">
         <p>
-          <strong>Publish this project's work for your team?</strong> When a task finishes,
-          MemCode commits its files and pushes the goal's branch to your remote. Teammates
-          can then review and fix it from their own computers, and each goal has one pull
-          request.
+          <strong>Push each finished task?</strong> Teammates can review and fix it from
+          their own computers, and each goal gets one pull request.
         </p>
         <div>
           <button className="button secondary" disabled={busy} onClick={() => void choose(false)}>
@@ -336,40 +335,16 @@ function PublishAtFinish({
     <div className={"acceptance-publish" + (goal.publishing?.state === "broken" ? " broken" : "")}>
       <p>{publishingLine(project, goal.publishing)}</p>
       <button className="text-button" disabled={busy} onClick={() => void choose(!project.publishAtFinish)}>
-        {project.publishAtFinish ? "Turn off" : "Publish when tasks finish"}
+        {project.publishAtFinish ? "Turn off" : "Push when tasks finish"}
       </button>
       {goal.publishing?.state === "broken" && goal.publishing.output && (
         <details>
-          <summary>What the build said</summary>
+          <summary>Build output</summary>
           <pre>{goal.publishing.output}</pre>
         </details>
       )}
     </div>
   );
-}
-
-/** How the goal's branch stands for the team, in one line. */
-function publishingLine(project: Project, publishing: Epic["publishing"]): string {
-  if (!project.publishAtFinish) return "This project's work is pushed only when you click.";
-  if (!publishing) return "Published for your team when a task finishes.";
-  if (publishing.state !== "published")
-    return publishing.reason ?? "Published for your team when a task finishes.";
-  const at = publishing.revision?.slice(0, 7) ?? "its latest commit";
-  const checked = publishing.built
-    ? "Built and tested first."
-    : "Not built first: set a build and test command under Checks.";
-  return [`Published for your team at ${at}.`, checked, publishing.reason].filter(Boolean).join(" ");
-}
-
-type TeamFileChoice = NonNullable<NonNullable<Epic["resolving"]>["choices"]>[number];
-
-/** What each side did with the file, and what each button would do about it. */
-function whatEachDid(choice: TeamFileChoice): string {
-  if (choice.mine === "changed" && choice.theirs === "deleted")
-    return "You changed it and your team deleted it. Keep mine keeps the file. Take theirs deletes it.";
-  if (choice.mine === "deleted" && choice.theirs === "changed")
-    return "You deleted it and your team changed it. Keep mine keeps it deleted. Take theirs brings their version back.";
-  return "You and your team both replaced it. Each button keeps that side's version.";
 }
 
 /**
@@ -393,51 +368,53 @@ function TeamFileChoices({ goal, notify }: { goal: Epic; notify: (message: strin
   const choose = (file: string, side: "mine" | "theirs") =>
     act(async () => {
       const result = await window.memcode.chooseTeamFile(goal.id, file, side);
-      if (result.merged) notify("Your team's changes are in. This goal's work is on its way to them.");
-      else if (result.asked) notify(`${result.asked}'s worker is combining the rest.`);
+      if (result.merged) notify("Merged. Pushing it to your team.");
+      else if (result.asked) notify(`${result.asked} is merging the rest.`);
     });
   return (
     <section className="acceptance-choices" aria-label="Files to choose a version of">
       <p>
-        <strong>
-          {choices.length === 1
-            ? "You and your team disagree about one file."
-            : `You and your team disagree about ${choices.length} files.`}
-        </strong>{" "}
-        Choose which version goes on. Your team's other changes are already in.
+        <strong>{plural(choices.length, "file")} changed on both sides.</strong>{" "}
+        {choices.length === 1 ? "Pick a version." : "Pick a version of each."}
       </p>
       <ul>
-        {choices.map((choice) => (
-          <li key={choice.file}>
-            <div>
-              <code>{choice.file}</code>
-              <small>{whatEachDid(choice)}</small>
-            </div>
-            <div>
-              <button
-                className="button secondary"
-                disabled={busy}
-                onClick={() => void choose(choice.file, "mine")}
-              >
-                Keep mine
-              </button>
-              <button
-                className="button secondary"
-                disabled={busy}
-                onClick={() => void choose(choice.file, "theirs")}
-              >
-                Take theirs
-              </button>
-            </div>
-          </li>
-        ))}
+        {choices.map((choice) => {
+          const about = fileChoice(choice);
+          return (
+            <li key={choice.file}>
+              <div>
+                <code>{choice.file}</code>
+                <small>{about.line}</small>
+              </div>
+              <div>
+                <button
+                  className="button secondary"
+                  disabled={busy}
+                  title={about.mine}
+                  onClick={() => void choose(choice.file, "mine")}
+                >
+                  Keep mine
+                </button>
+                <button
+                  className="button secondary"
+                  disabled={busy}
+                  title={about.theirs}
+                  onClick={() => void choose(choice.file, "theirs")}
+                >
+                  Take theirs
+                </button>
+              </div>
+            </li>
+          );
+        })}
       </ul>
       <button
         className="text-button"
         disabled={busy}
+        title="Takes your team's changes out again. They come back when the next task finishes."
         onClick={() => void act(() => window.memcode.undoGoalUpdate(goal.id))}
       >
-        Not now: take my team's changes out again
+        Decide later
       </button>
     </section>
   );

@@ -642,7 +642,7 @@ test("a file your team deleted and you changed waits for you, with their work st
   assert.deepEqual(f.epic.resolving?.choices, [{ file: "tray.rs", mine: "changed", theirs: "deleted" }]);
   assert.deepEqual(f.asked, [], "no worker is asked: there is nothing in the file to reconcile");
   assert.equal(f.epic.publishing?.state, "held");
-  assert.match(f.epic.publishing?.reason ?? "", /choose which version of 1 file/i);
+  assert.match(f.epic.publishing?.reason ?? "", /pick a version of 1 file/i);
   await git(pc, ["rev-parse", "--verify", "-q", "MERGE_HEAD"]);
 });
 

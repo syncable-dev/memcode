@@ -19,7 +19,9 @@ import {
   gitHubRow,
   mergeGate,
   parseCommandLine,
+  mergeAbout,
   proposedMergeRow,
+  reviewAbout,
   reviewRow,
   routeFinding,
   type EpicPullRequest,
@@ -239,33 +241,89 @@ test("a check starts for a head it hasn't seen, and not just because the base mo
   assert.deepEqual(start({ headSha: undefined }), { review: false, merge: false });
 });
 
-test("each check reads as its own result", () => {
+test("each check says how it stands in a word or two", () => {
   assert.deepEqual(reviewRow(undefined, "offline"), {
     state: "unavailable",
-    label: "Could not run",
+    label: "Couldn't run",
     detail: "offline",
   });
-  assert.equal(
-    reviewRow({ state: "found", reviewer: "local", fallbackReason: "The Memtrace GitHub App isn't installed on this repository.", findings: [{} as never, {} as never], startedAt: "" }).label,
-    "Found 2",
-  );
-  assert.match(
-    reviewRow({ state: "passed", reviewer: "local", fallbackReason: "No app.", findings: [], startedAt: "" }).detail ?? "",
-    /MemCode's own review of the diff stood in\. No app\./,
-  );
+  const found = { state: "found" as const, reviewer: "local" as const, fallbackReason: "No app.", findings: [{} as never, {} as never], startedAt: "" };
+  assert.deepEqual(reviewRow(found), { state: "found", label: "2 findings" });
+  assert.deepEqual(reviewRow({ ...found, state: "passed", findings: [] }), {
+    state: "passed",
+    label: "No findings",
+  });
+  assert.deepEqual(reviewRow({ ...found, state: "running", findings: [] }), {
+    state: "running",
+    label: "Reviewing…",
+  });
   assert.deepEqual(
     proposedMergeRow(built({ state: "unavailable", needsCommand: true, command: undefined, reason: "No build and test command is set for this project, so nothing was built." }), "main"),
-    {
-      state: "unavailable",
-      label: "Merges cleanly · not built",
-      detail: "No build and test command is set for this project, so nothing was built.",
-    },
+    { state: "unavailable", label: "Not built" },
   );
-  assert.equal(proposedMergeRow(built({ state: "failed", conflicts: ["a.ts"] }), "main").label, "Conflicts in 1 file");
-  assert.match(proposedMergeRow(built({ state: "failed", exitCode: 2 }), "main").detail ?? "", /npm test exited 2/);
-  assert.equal(proposedMergeRow(built({}), "main").label, "Passed");
-  assert.equal(gitHubRow(undefined).state, "unavailable");
-  assert.equal(gitHubRow({ ...ready, checks: "pending", mergeBlocker: "Checks are still running." }).state, "running");
+  assert.deepEqual(proposedMergeRow(built({ state: "failed", conflicts: ["a.ts"] }), "main"), {
+    state: "failed",
+    label: "Conflicts in 1 file",
+  });
+  assert.deepEqual(proposedMergeRow(built({ state: "failed", exitCode: 2 }), "main"), {
+    state: "failed",
+    label: "Failed",
+    detail: "npm test exited 2.",
+  });
+  assert.equal(
+    proposedMergeRow(built({ state: "failed", exitCode: null, timedOut: true }), "main").detail,
+    "npm test was stopped after 20 minutes.",
+  );
+  assert.deepEqual(proposedMergeRow(built({}), "main"), { state: "passed", label: "Passed" });
+  assert.deepEqual(gitHubRow(undefined), {
+    state: "unavailable",
+    label: "Not connected",
+    detail: "Install the GitHub CLI (gh) and sign in.",
+  });
+  assert.deepEqual(gitHubRow({ ...ready, checks: "pending", mergeBlocker: "Checks are still running." }), {
+    state: "running",
+    label: "Checks running",
+  });
+  assert.deepEqual(gitHubRow(ready), { state: "passed", label: "Ready" });
+});
+
+test("how a check was run is kept for whoever asks", () => {
+  const reviewed = {
+    state: "found" as const,
+    findings: [],
+    headSha: head,
+    baseSha: tip,
+    notes: ["Checks across modules are off."],
+    startedAt: "",
+  };
+  assert.deepEqual(
+    reviewAbout({ ...reviewed, reviewer: "local", fallbackReason: "The Memtrace GitHub App isn't installed on this repository." }, "main"),
+    [
+      "Reviewed by MemCode on this computer. The Memtrace GitHub App isn't installed on this repository.",
+      "Commit aaaaaaa against main at ccccccc. Medium severity and up.",
+      "Checks across modules are off.",
+    ],
+  );
+  assert.equal(
+    reviewAbout({ ...reviewed, reviewer: "memtrace" }, "main")[0],
+    "Reviewed by Memtrace on a clean copy of the pushed commit.",
+  );
+  assert.equal(
+    reviewAbout(
+      { ...reviewed, reviewer: "local", fallbackReason: 'Memtrace couldn\'t get access: GitHub API 404: {"message":"Not Found","status":"404"}' },
+      "main",
+    )[0],
+    "Reviewed by MemCode on this computer. Memtrace couldn't get access: GitHub API 404.",
+    "a reason an earlier version stored with a server's raw answer in it",
+  );
+  assert.deepEqual(
+    mergeAbout(built({ headSha: head, targetSha: tip, exitCode: 0, durationMs: 12_000 }), "main"),
+    ["Ran npm test on main ccccccc with the pull request aaaaaaa merged in. Took 12 s."],
+  );
+  assert.deepEqual(
+    mergeAbout(built({ state: "unavailable", needsCommand: true, command: undefined, headSha: head, targetSha: tip }), "main"),
+    ["main ccccccc and the pull request aaaaaaa merge without conflicts."],
+  );
 });
 
 test("Memtrace's PR reviewer and MemCode's own review read into the same findings", () => {
@@ -326,6 +384,17 @@ test("Memtrace's PR reviewer and MemCode's own review read into the same finding
   assert.equal(
     plainEngineError(new Error("Unknown tool: review_github_pr")),
     "This Memtrace engine doesn't have the PR reviewer.",
+  );
+  assert.equal(
+    plainEngineError(
+      new Error('could not get GitHub App installation token: GitHub API 404: {"message":"Not Found","documentation_url":"https://docs.github.com/rest/apps","status":"404"}'),
+    ),
+    "The Memtrace GitHub App isn't installed on this repository.",
+  );
+  assert.equal(
+    plainEngineError(new Error('review failed: upstream said {"message":"Server Error","status":"500"}')),
+    "Memtrace's PR reviewer failed: review failed: upstream said",
+    "what a server sent back is never shown raw",
   );
 });
 

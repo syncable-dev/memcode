@@ -45,10 +45,10 @@
 .pr-check-head > strong {
   font-weight: 600;
 }
-.pr-check-head > .pr-chip {
+.pr-check-head > .pr-chip + * {
   margin-left: auto;
 }
-.pr-check-head > button {
+.pr-check-run {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -148,19 +148,6 @@
 .pr-fix-standing.fixed {
   color: #0d7f70;
 }
-.pr-finding-ask {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: #687d6e;
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-.pr-finding-ask:hover:not(:disabled) {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 .pr-fix-standing:hover:not(:disabled) {
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -185,21 +172,10 @@
 .pr-severity.medium {
   color: #9a6a12;
 }
-.pr-finding-route select {
-  width: auto;
-  max-width: 220px;
-  padding: 2px 6px;
-  border: 0;
-  background: transparent;
-  color: #687d6e;
+.pr-check-about > p {
+  margin: 4px 0 0;
   font-size: 11px;
-}
-.pr-findings-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11px;
+  line-height: 1.5;
   color: #687d6e;
 }
 .pr-command {

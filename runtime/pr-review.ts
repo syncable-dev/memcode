@@ -229,7 +229,10 @@ async function localReview(input: {
 /** The engine's error, said plainly, with the cause people can act on first. */
 export function plainEngineError(error: unknown): string {
   const message = plain(error);
-  if (/not installed|no installation|installation (?:not|missing)|install the memtrace/i.test(message))
+  if (
+    /not installed|no installation|installation (?:not|missing)|install the memtrace/i.test(message) ||
+    (/installation token/i.test(message) && /\b404\b|not found/i.test(message))
+  )
     return "The Memtrace GitHub App isn't installed on this repository.";
   if (/unknown tool|tool not found|no such tool|method not found/i.test(message))
     return "This Memtrace engine doesn't have the PR reviewer.";
@@ -246,7 +249,9 @@ function plain(error: unknown): string {
       .split(/\r?\n/)
       .map((line) => line.trim())
       .find(Boolean)
-      ?.slice(0, 300) ?? "unknown error"
+      // What a server sent back as JSON is for a log, not for a person.
+      ?.replace(/[\s:]*\{.*$/, "")
+      .slice(0, 300) || "unknown error"
   );
 }
 
