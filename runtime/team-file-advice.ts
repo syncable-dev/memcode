@@ -36,6 +36,8 @@ export interface TeamFileAdviserDependencies {
   resolveCommand?: (harness: Harness) => Promise<Command>;
   ask?: typeof askInCapsule;
   reviewOptions?: Pick<ReviewAgentOptions, "dshAdmission">;
+  /** The task whose worker would redo a change to this file, by its identifier. */
+  redoBy?: (epicId: string, file: string) => Promise<string | undefined>;
 }
 
 const answerTimeoutMs = 90_000;
@@ -62,10 +64,11 @@ const advicePolicy = [
   '- mine: what this computer\'s side did with the file, at most 12 words, starting with a verb in the past tense ("Added a reconnect after sleep").',
   "- theirs: the same for the team's side. When they deleted it because its content moved, say where it went.",
   '- suggest: "mine" or "theirs", the version that loses less work. null when the context doesn\'t settle it, such as two images with nothing in the history to tell them apart. Never guess.',
-  '- why: what picking it means for this person: what is kept, what is lost and what they would have to redo. One sentence, at most 20 words. Say "you" and "your team".',
+  '- why: what this person keeps by picking it. One sentence, at most 16 words. Say "you" and "your team". Leave what has to be redone to redo.',
+  '- redo: when the version that is not picked holds a change that is still needed, what a worker then does about it in the picked version: the end of the sentence "A worker then …", at most 14 words, starting with a verb ("adds your reconnect after sleep to src/widget/tray.rs"). null when nothing still needed is lost, or the file is not text.',
   "Plain words. No commit hashes, no code, no markdown.",
   "",
-  'Answer with JSON only: {"files": [{"file": string, "mine": string, "theirs": string, "suggest": "mine" | "theirs" | null, "why": string}]}',
+  'Answer with JSON only: {"files": [{"file": string, "mine": string, "theirs": string, "suggest": "mine" | "theirs" | null, "why": string, "redo": string | null}]}',
 ].join("\n");
 
 export function registerTeamFileAdvice(register: Register, adviser: TeamFileAdviser) {
@@ -140,7 +143,22 @@ export class TeamFileAdviser {
     const fromHistory = files.map(historyAdvice);
     const answer = await this.askModel(epic, files).catch(() => undefined);
     const told = answer && readAdvice(answer.text, fromHistory);
-    return told ? { files: told, model: answer.model } : { files: fromHistory };
+    if (!told) return { files: fromHistory };
+    const redoable = await Promise.all(told.map((advice) => this.redoable(epic, advice, files)));
+    return { files: redoable, model: answer.model };
+  }
+
+  /**
+   * Keeps a redo only where the side that is not picked changed the file's text, and
+   * names the task whose worker would do it.
+   */
+  private async redoable(epic: Epic, advice: FileAdvice, files: FileRead[]): Promise<FileAdvice> {
+    const { redo, ...rest } = advice;
+    const read = files.find((file) => file.file === advice.file);
+    const dropped = advice.suggest === "theirs" ? read?.mine : read?.theirs;
+    if (!redo || dropped?.facts.did !== "changed" || !dropped.diff) return rest;
+    const by = await this.deps.redoBy?.(epic.id, advice.file).catch(() => undefined);
+    return { ...rest, redo: { what: redo.what, ...(by ? { by } : {}) } };
   }
 
   private async askModel(epic: Epic, files: FileRead[]) {
@@ -326,6 +344,7 @@ const answered = z.object({
         theirs: z.string().catch(""),
         suggest: z.enum(["mine", "theirs"]).nullable().catch(null),
         why: z.string().catch(""),
+        redo: z.string().nullable().optional().catch(null),
       }),
     )
     .max(200),
@@ -344,11 +363,14 @@ export function readAdvice(text: string, fromHistory: FileAdvice[]): FileAdvice[
     const told = byFile.get(history.file);
     if (!told) return history;
     const why = oneLine(told.why, longestReason);
+    const redo = label(told.redo ?? "");
     return {
       ...history,
       mine: label(told.mine) || history.mine,
       theirs: label(told.theirs) || history.theirs,
-      ...(told.suggest ? { suggest: told.suggest, ...(why ? { why } : {}) } : {}),
+      ...(told.suggest
+        ? { suggest: told.suggest, ...(why ? { why } : {}), ...(redo ? { redo: { what: redo } } : {}) }
+        : {}),
     };
   });
 }

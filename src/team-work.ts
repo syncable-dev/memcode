@@ -70,6 +70,11 @@ export interface FileAdvice {
   why?: string;
   /** Both versions of an image, as addresses a page can show. */
   pictures?: { mine?: string; theirs?: string };
+  /**
+   * Work the suggested pick drops that is still needed: what a worker then does about it,
+   * as the end of "A worker then …", and the task whose worker it is.
+   */
+  redo?: { what: string; by?: string };
 }
 
 export interface TeamFileAdvice {
@@ -80,10 +85,48 @@ export interface TeamFileAdvice {
 
 export const sideButton = { mine: "Keep mine", theirs: "Take theirs" } as const;
 
-/** The suggestion for a file, as its row shows it: the button to press and what pressing it means. */
+/**
+ * The suggestion for a file, as its row shows it: the button to press, what pressing it
+ * means and, when it drops work that is still needed, who redoes that.
+ */
 export function suggestionOf(
   told: FileAdvice | undefined,
-): { side: "mine" | "theirs"; button: string; why: string } | undefined {
+): { side: "mine" | "theirs"; button: string; why: string; redo?: string } | undefined {
   if (!told?.suggest) return undefined;
-  return { side: told.suggest, button: sideButton[told.suggest], why: told.why ?? "" };
+  return {
+    side: told.suggest,
+    button: sideButton[told.suggest],
+    why: told.why ?? "",
+    ...(told.redo ? { redo: `${told.redo.by ?? "A worker"} then ${told.redo.what}.` } : {}),
+  };
+}
+
+type Redo = NonNullable<NonNullable<Epic["resolving"]>["redo"]>[number];
+
+/** The change being redone: the one made by the side whose version was not kept. */
+function redone(redo: readonly Redo[]): string {
+  const whose = redo.every((item) => item.kept === "theirs")
+    ? "your "
+    : redo.every((item) => item.kept === "mine")
+      ? "your team's "
+      : "";
+  const files = redo.map((item) => item.file).join(", ");
+  return `${whose}${redo.length > 1 ? "changes" : "change"} to ${files}`;
+}
+
+/** The same as a lane status. */
+export function redoStatus(redo: readonly Redo[]): string {
+  if (redo.every((item) => item.kept === "theirs")) return "Redoing your change";
+  if (redo.every((item) => item.kept === "mine")) return "Redoing your team's change";
+  return "Redoing changes";
+}
+
+/** A worker is redoing, in the version that was kept, what the other side had changed. */
+export const redoingLine = (worker: string, redo: readonly Redo[]) =>
+  `${worker} is redoing ${redone(redo)}.`;
+
+/** The same, while no worker is on it. */
+export function redoWaitingLine(redo: readonly Redo[]): string {
+  const what = redone(redo);
+  return `${what[0].toUpperCase()}${what.slice(1)} still ${redo.length > 1 ? "need" : "needs"} redoing.`;
 }

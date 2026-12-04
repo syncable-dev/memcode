@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fileChoice, publishingLine, sideLine, suggestionOf } from "../src/team-work";
+import {
+  fileChoice,
+  publishingLine,
+  redoingLine,
+  redoStatus,
+  redoWaitingLine,
+  sideLine,
+  suggestionOf,
+} from "../src/team-work";
 
 test("how a goal's work reaches the team reads as a status, not a sentence about the feature", () => {
   assert.equal(publishingLine({}, undefined), "Pushes only when you click");
@@ -56,5 +64,31 @@ test("a suggestion names the button to press, and a file without one is left to 
     why: "Their tray is the one in use.",
   });
   assert.equal(suggestionOf({ file: "icon.png", mine: "m", theirs: "t" }), undefined);
+  // Taking one version can drop work that is still needed: the row says who redoes it.
+  const redo = { what: "adds your reconnect after sleep to widget/tray.rs" };
+  assert.equal(
+    suggestionOf({ ...tray, redo: { ...redo, by: "FX-63" } })?.redo,
+    "FX-63 then adds your reconnect after sleep to widget/tray.rs.",
+  );
+  assert.equal(
+    suggestionOf({ ...tray, redo })?.redo,
+    "A worker then adds your reconnect after sleep to widget/tray.rs.",
+  );
   assert.equal(suggestionOf(undefined), undefined);
+});
+
+test("a change being redone says whose it is and in which file", () => {
+  const mine = [{ file: "tray.rs", kept: "theirs" as const }];
+  assert.equal(redoingLine("FX-62", mine), "FX-62 is redoing your change to tray.rs.");
+  assert.equal(redoWaitingLine(mine), "Your change to tray.rs still needs redoing.");
+  const theirs = [{ file: "poll.rs", kept: "mine" as const }];
+  assert.equal(redoingLine("FX-62", theirs), "FX-62 is redoing your team's change to poll.rs.");
+  assert.equal(
+    redoWaitingLine([...mine, ...theirs]),
+    "Changes to tray.rs, poll.rs still need redoing.",
+  );
+  assert.deepEqual(
+    [redoStatus(mine), redoStatus(theirs), redoStatus([...mine, ...theirs])],
+    ["Redoing your change", "Redoing your team's change", "Redoing changes"],
+  );
 });

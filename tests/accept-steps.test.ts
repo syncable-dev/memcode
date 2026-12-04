@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceptSteps, choiceReason, stepToOpen, type AcceptFacts } from "../src/accept-steps";
+import {
+  acceptSteps,
+  choiceReason,
+  stepToOpen,
+  waitsAbove,
+  type AcceptFacts,
+} from "../src/accept-steps";
 import type { PrReviewResult, ProposedMergeResult } from "../src/pull-request";
 
 const AT = "2026-12-03T10:00:00.000Z";
@@ -103,4 +109,17 @@ test("checks that are still running don't pull the drawer away from Merge's neig
 test("files waiting for a choice are pointed at, not listed again", () => {
   assert.equal(choiceReason(1), "Pick a version of the file above first.");
   assert.equal(choiceReason(2), "Pick a version of the 2 files above first.");
+  // The block above the steps already says what is going on: the reason only points at it.
+  const merge = { base: "the team's branch", target: "", since: "", taskId: "t1" };
+  const tray = { file: "tray.rs", mine: "changed" as const, theirs: "deleted" as const };
+  assert.equal(
+    waitsAbove({ ...merge, files: ["tray.rs"], choices: [tray] }),
+    "Pick a version of the file above first.",
+  );
+  assert.equal(
+    waitsAbove({ ...merge, files: [], redo: [{ file: "tray.rs", kept: "theirs" }] }),
+    "Waiting for the change above to be redone.",
+  );
+  assert.equal(waitsAbove({ ...merge, files: ["poll.rs"] }), undefined);
+  assert.equal(waitsAbove(undefined), undefined);
 });

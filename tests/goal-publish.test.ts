@@ -725,6 +725,92 @@ test("after the choice, lines both sides changed in another file go to the worke
   assert.equal(await onRemote(origin, "tray.rs"), "fn tray() { slots(); }");
 });
 
+/* Taking one version can drop work the other side still needs: its task's worker redoes it in the same merge. */
+
+/** Maria moved the tray into widget.rs; here a task changed the old tray file. */
+const moveTray = async (folder: string) => {
+  await rm(join(folder, "tray.rs"));
+  await writeFile(join(folder, "widget.rs"), "fn widget() { rows(); }\n");
+  return ["tray.rs", "widget.rs"];
+};
+
+test("Take theirs with a redo: the task's worker gets the dropped change, and the merge waits for it", async (t) => {
+  const { pc, origin, f, done } = await disagreement(t, moveTray, changeTray);
+
+  const result = await f.updates.chooseTeamFile("e6", "tray.rs", "theirs", true);
+
+  assert.deepEqual(result, { left: 0, asked: "FX-62", redoing: true });
+  assert.equal(f.asked.length, 1);
+  const [worker, brief] = f.asked[0];
+  assert.equal(worker, "FX-62");
+  assert.match(brief, /kept your team's version of tray\.rs/);
+  assert.match(brief, /^\+fn tray\(\) \{ slots\(\); \}$/m, "the change that was dropped, as it was made");
+  assert.match(brief, /Do not run git merge, commit/);
+  assert.deepEqual(f.epic.resolving?.redo, [{ file: "tray.rs", kept: "theirs" }]);
+  await git(pc, ["rev-parse", "--verify", "-q", "MERGE_HEAD"]);
+  assert.equal(f.epic.publishing?.state, "held");
+  assert.equal(f.epic.publishing?.reason, undefined, "no longer waiting for a version to be picked");
+  assert.equal(await onRemote(origin, "widget.rs"), "fn widget() { rows(); }", "nothing is pushed while it is redone");
+
+  // The worker redoes it where the tray went and ends: one merge commit carries both.
+  await writeFile(join(pc, "widget.rs"), "fn widget() { rows(); slots(); }\n");
+  await f.updates.workerEnded(done);
+  await f.publisher.workerEnded(done);
+  assert.equal(f.epic.resolving, undefined);
+  await assert.rejects(onRemote(origin, "tray.rs"));
+  assert.equal(await onRemote(origin, "widget.rs"), "fn widget() { rows(); slots(); }");
+  assert.equal(f.epic.publishing?.state, "published");
+});
+
+test("a redo goes to the task that made the change, not the one that happened to finish last", async (t) => {
+  const { mac, pc } = await twoComputers(t);
+  await commitTaskFiles(mac, [
+    { identifier: "FX-61", title: "Theirs", finishedAt: "2026-12-03T10:00:00Z", files: await moveTray(mac) },
+  ]);
+  await shareBranch(mac, { remote: "origin", branch: BRANCH });
+  const f = publishing(pc);
+  const tray = f.task("fx-62", await changeTray(pc), { finishedAt: "2026-12-03T11:00:00Z" });
+  await writeFile(join(pc, "poll.rs"), "fn poll() { retry(); }\n");
+  const poll = f.task("fx-63", ["poll.rs"], { finishedAt: "2026-12-03T12:00:00Z" });
+  f.state.tasks.push(tray, poll);
+  await f.publisher.workerEnded(poll);
+  assert.equal(f.epic.resolving?.taskId, "fx-63");
+
+  const result = await f.updates.chooseTeamFile("e6", "tray.rs", "theirs", true);
+
+  assert.equal(result.asked, "FX-62");
+  assert.equal(f.epic.resolving?.taskId, "fx-62", "its end is what commits the merge");
+});
+
+test("a redo is left out when the dropped side has no change to carry over", async (t) => {
+  const { origin, f } = await disagreement(t, deleteTray, changeTray);
+
+  // Your team only deleted the file: keeping yours drops nothing of theirs that could be redone.
+  const result = await f.updates.chooseTeamFile("e6", "tray.rs", "mine", true);
+
+  assert.deepEqual(result, { left: 0, merged: true });
+  assert.deepEqual(f.asked, []);
+  assert.equal(await onRemote(origin, "tray.rs"), "fn tray() { slots(); }");
+});
+
+test("a redo whose worker stopped can be asked for again, or undone with the rest of the merge", async (t) => {
+  const { pc, f, done } = await disagreement(t, moveTray, changeTray);
+  await f.updates.chooseTeamFile("e6", "tray.rs", "theirs", true);
+  done.run.state = "failed";
+  await f.updates.workerEnded(done);
+  await git(pc, ["rev-parse", "--verify", "-q", "MERGE_HEAD"]);
+
+  const again = await f.updates.resolveWithWorker("e6");
+
+  assert.equal(again.asked, "FX-62");
+  assert.equal(f.asked.length, 2);
+  assert.match(f.asked[1][1], /^\+fn tray\(\) \{ slots\(\); \}$/m);
+
+  await f.updates.undo("e6");
+  assert.equal(f.epic.resolving, undefined);
+  assert.equal(await readFile(join(pc, "tray.rs"), "utf8"), "fn tray() { slots(); }\n");
+});
+
 test("a file that isn't waiting for a choice can't be chosen, and Undo takes the team's work out again", async (t) => {
   const { pc, f } = await disagreement(t, deleteTray, changeTray);
   await assert.rejects(f.updates.chooseTeamFile("e6", "poll.rs", "mine"), /isn't waiting for a choice/);

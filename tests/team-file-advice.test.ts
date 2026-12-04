@@ -177,6 +177,58 @@ test("the model reads what both sides did and its answer is what the person gets
   assert.equal(shownIcon.mine.diff, undefined);
 });
 
+test("work the suggestion would drop comes with who redoes it, where there is a change to redo", async (t) => {
+  const { state, data } = await halfMerged(t);
+  const redo = "adds your reconnect after sleep to widget/tray.rs.";
+  const answer = model(
+    JSON.stringify({
+      files: [
+        { file: "tray.rs", mine: "a", theirs: "b", suggest: "theirs", why: "c", redo },
+        // A picture has no change a worker could redo.
+        { file: "icon.png", mine: "d", theirs: "e", suggest: "theirs", why: "f", redo: "redraws your dot" },
+      ],
+    }),
+  );
+  const asked: string[] = [];
+  const adviser = new TeamFileAdviser({
+    dataDir: data,
+    state: () => state,
+    resolveCommand: async () => command,
+    ask: answer.ask,
+    redoBy: async (epicId, file) => (asked.push(`${epicId} ${file}`), "FX-63"),
+  });
+
+  const advice = await adviser.advise("e6");
+
+  const byFile = Object.fromEntries(advice.files.map((item) => [item.file, item.redo]));
+  assert.deepEqual(byFile["tray.rs"], {
+    what: "adds your reconnect after sleep to widget/tray.rs",
+    by: "FX-63",
+  });
+  assert.equal(byFile["icon.png"], undefined);
+  assert.deepEqual(asked, ["e6 tray.rs"]);
+});
+
+test("keeping your file when your team only deleted theirs leaves nothing to redo", async (t) => {
+  const { state, data } = await halfMerged(t);
+  const answer = model(
+    JSON.stringify({
+      files: [{ file: "tray.rs", mine: "a", theirs: "b", suggest: "mine", why: "c", redo: "deletes it again" }],
+    }),
+  );
+  const adviser = new TeamFileAdviser({
+    dataDir: data,
+    state: () => state,
+    resolveCommand: async () => command,
+    ask: answer.ask,
+  });
+
+  const tray = (await adviser.advise("e6")).files.find((item) => item.file === "tray.rs");
+
+  assert.equal(tray?.suggest, "mine");
+  assert.equal(tray?.redo, undefined);
+});
+
 test("the model is asked once for a merge, however often the goal is opened", async (t) => {
   const { state, data } = await halfMerged(t);
   const answer = model(

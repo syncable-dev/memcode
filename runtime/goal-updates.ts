@@ -10,6 +10,7 @@ import {
   integrationCommit,
   primaryRemote,
 } from "./branch-strategy";
+import { redoWaitingLine } from "../src/team-work";
 import { git, now } from "./local";
 import { keepSide, wholeFileConflicts } from "./team-conflicts";
 
@@ -63,9 +64,10 @@ export function registerGoalUpdates(register: Register, updates: GoalUpdates) {
         epicId: z.string().min(1).max(200),
         file: z.string().min(1).max(4000),
         side: z.enum(["mine", "theirs"]),
+        redo: z.boolean().optional(),
       })
       .strict(),
-    (input) => updates.chooseTeamFile(input.epicId, input.file, input.side),
+    (input) => updates.chooseTeamFile(input.epicId, input.file, input.side, input.redo),
   );
 }
 
@@ -135,9 +137,11 @@ export class GoalUpdates {
       await this.refuseWholeFiles(epic, worktree);
     }
     const resolving = epic.resolving!;
-    const task = await this.closestTo(tasks, resolving.files);
-    resolving.taskId = task.id;
-    ask(task, conflictBrief(resolving));
+    const task = await this.askToFinish(
+      epic,
+      resolving.folder ?? worktree,
+      await this.closestTo(tasks, resolving.files),
+    );
     await this.deps.changed();
     return { merged: false, savedWork, asked: task.identifier };
   }
@@ -173,21 +177,27 @@ export class GoalUpdates {
   }
 
   /**
-   * The person settles a file one side deleted or replaced whole. After the last one,
-   * lines both sides changed in other files go to the worker; with none of those, the
-   * merge is committed and the goal's work goes on to be published.
+   * The person settles a file one side deleted or replaced whole. With `redo`, the other
+   * side's change to it is still needed and is redone in the kept version. After the last
+   * file, a worker gets what is left: lines both sides changed in other files, and the
+   * changes to redo. With nothing left, the merge is committed and the goal's work goes
+   * on to be published.
    */
   async chooseTeamFile(
     epicId: string,
     file: string,
     side: "mine" | "theirs",
-  ): Promise<{ left: number; asked?: string; merged?: boolean }> {
+    redo = false,
+  ): Promise<{ left: number; asked?: string; merged?: boolean; redoing?: boolean }> {
     const epic = this.goal(epicId);
     const resolving = epic.resolving;
     const choice = resolving?.choices?.find((item) => item.file === file);
     if (!resolving || !choice) throw new Error(`${file} isn't waiting for a choice any more.`);
     const folder = resolving.folder ?? this.target(epicId).worktree;
     await keepSide(folder, choice, side);
+    // A side that only deleted the file, or changed a picture, left nothing a worker could redo.
+    if (redo && (await droppedChange(folder, { file, kept: side })))
+      resolving.redo = [...(resolving.redo ?? []), { file, kept: side }];
     const left = resolving.choices!.filter((item) => item !== choice);
     resolving.files = resolving.files.filter((item) => item !== file);
     if (left.length) {
@@ -197,15 +207,45 @@ export class GoalUpdates {
     }
     delete resolving.choices;
     const task = this.deps.state().tasks.find((item) => item.id === resolving.taskId);
-    if (resolving.files.length) {
-      if (!task || !this.deps.askWorker) throw new Error("Workers are not available.");
-      this.deps.askWorker(task, conflictBrief(resolving));
+    if (resolving.files.length || resolving.redo?.length) {
+      const worker = await this.askToFinish(epic, folder, task);
       await this.deps.changed();
-      return { left: 0, asked: task.identifier };
+      return {
+        left: 0,
+        asked: worker.identifier,
+        ...(resolving.redo?.length ? { redoing: true } : {}),
+      };
     }
     await this.commit(epic, folder);
     if (task) await this.deps.teamWorkIn?.(task);
     return { left: 0, merged: true };
+  }
+
+  /** The task whose worker would redo a change to this file, by its identifier. */
+  async redoWorker(epicId: string, file: string): Promise<string | undefined> {
+    const epic = this.goal(epicId);
+    const asked = this.deps.state().tasks.find((item) => item.id === epic.resolving?.taskId);
+    return ((await this.whoChanged(epic, [file])) ?? asked)?.identifier;
+  }
+
+  /**
+   * Hands a worker what is left of a merge. A change to redo goes to the task that made
+   * it; without one, to `task`. The merge is committed when that worker ends.
+   */
+  private async askToFinish(
+    epic: Epic,
+    folder: string,
+    task: WorkItem | undefined,
+  ): Promise<WorkItem> {
+    const resolving = epic.resolving!;
+    const redone = (resolving.redo ?? []).map((item) => item.file);
+    const worker = (await this.whoChanged(epic, redone)) ?? task;
+    if (!worker || !this.deps.askWorker) throw new Error("Workers are not available.");
+    resolving.taskId = worker.id;
+    this.deps.askWorker(worker, await finishBrief(resolving, folder));
+    // "Waiting for you to pick a version" is over; the goal's merge says what goes on now.
+    if (resolving.shared && epic.publishing?.state === "held") delete epic.publishing.reason;
+    return worker;
   }
 
   /** A file deleted on one side, or not text, shows nothing a worker could resolve: the merge is taken out. */
@@ -288,6 +328,22 @@ export class GoalUpdates {
   }
   /** The task that changed most of these files knows best what they should do. */
   private async closestTo(tasks: WorkItem[], files: string[]): Promise<WorkItem> {
+    return (await this.byFilesChanged(tasks, files))[0].task;
+  }
+  /** The task on this computer that changed these files, when one did. */
+  private async whoChanged(epic: Epic, files: string[]): Promise<WorkItem | undefined> {
+    if (!files.length) return undefined;
+    const here = this.deps
+      .state()
+      .tasks.filter((task) => isOnBranch(task, epic) && task.run.workspace);
+    const closest = (await this.byFilesChanged(here, files))[0];
+    return closest?.count ? closest.task : undefined;
+  }
+  /** Tasks by how many of the files they changed, the latest to finish first among equals. */
+  private async byFilesChanged(
+    tasks: WorkItem[],
+    files: string[],
+  ): Promise<Array<{ task: WorkItem; count: number }>> {
     const counted = await Promise.all(
       tasks.map(async (task) => {
         const changes = await this.deps.readChanges?.(task).catch(() => undefined);
@@ -301,7 +357,7 @@ export class GoalUpdates {
       (a, b) =>
         b.count - a.count ||
         (b.task.run.finishedAt ?? "").localeCompare(a.task.run.finishedAt ?? ""),
-    )[0].task;
+    );
   }
 
   private goal(epicId: string): Epic {
@@ -344,15 +400,63 @@ export class GoalUpdates {
 /** Its worker got to the end of what it was asked. */
 const isDone = (task: WorkItem) => task.run.state === "finished";
 
+type Resolving = NonNullable<Epic["resolving"]>;
+type Redo = NonNullable<Resolving["redo"]>[number];
+
+const howToEnd =
+  "Then run the project's tests and fix what the merge broke. Do not run git merge, commit, reset or checkout: MemCode commits the merge when you end.";
+
 /** What the worker that resolves a merge is told. */
-const conflictBrief = (resolving: NonNullable<Epic["resolving"]>) =>
-  `${atStart(resolving)} was merged into this goal's branch, and it conflicts in ${resolving.files.join(", ")}. Each of those files holds both sides between conflict markers. Edit them so that what this goal does and what ${resolving.base} does both work, and leave no marker behind. Then run the project's tests and fix what the merge broke. Do not run git merge, commit, reset or checkout: MemCode commits the merge when you end.`;
+const conflictBrief = (resolving: Resolving) =>
+  `${atStart(resolving)} was merged into this goal's branch, and it conflicts in ${resolving.files.join(", ")}. Each of those files holds both sides between conflict markers. Edit them so that what this goal does and what ${resolving.base} does both work, and leave no marker behind. ${howToEnd}`;
+
+/** What the worker that finishes a merge is told: lines to reconcile, and changes to redo. */
+async function finishBrief(resolving: Resolving, folder: string): Promise<string> {
+  const redo = resolving.redo ?? [];
+  if (!redo.length) return conflictBrief(resolving);
+  const toRedo = await Promise.all(redo.map((item) => redoBrief(folder, item)));
+  const opening = resolving.files.length
+    ? conflictBrief(resolving).replace(` ${howToEnd}`, "")
+    : `${atStart(resolving)} was merged into this goal's branch.`;
+  return [opening, ...toRedo, howToEnd].join("\n\n");
+}
+
+const longestDiffTold = 12_000;
+
+/**
+ * The change the side that was not kept had made to a file, as a diff. Nothing when the
+ * file isn't text, that side only deleted it, or the merge is no longer in the folder.
+ */
+async function droppedChange(folder: string, redo: Redo): Promise<string | undefined> {
+  const dropped = redo.kept === "theirs" ? "HEAD" : "MERGE_HEAD";
+  const diff = await git(folder, ["merge-base", "HEAD", "MERGE_HEAD"])
+    .then((base) =>
+      git(folder, ["diff", "--no-color", "--no-ext-diff", base, dropped, "--", `:(literal)${redo.file}`]),
+    )
+    .catch(() => "");
+  if (!diff || /^Binary files .* differ$/m.test(diff) || /^deleted file mode /m.test(diff))
+    return undefined;
+  return diff.length > longestDiffTold ? `${diff.slice(0, longestDiffTold)}\n[cut]` : diff;
+}
+
+async function redoBrief(folder: string, redo: Redo): Promise<string> {
+  const [kept, dropped] =
+    redo.kept === "theirs" ? ["your team's", "this goal's"] : ["this goal's", "your team's"];
+  const change = await droppedChange(folder, redo);
+  return [
+    `The person kept ${kept} version of ${redo.file}, so ${dropped} change to that file is no longer in the code.${change ? " It was:" : ""}`,
+    ...(change ? [change] : []),
+    "Redo that change in the code as it is now. What the file did may have moved to another place. Leave it out only where the code already does it.",
+  ].join("\n\n");
+}
 
 /** Why work on the branch waits while the base is being brought in. */
 export const stillResolving = (resolving: NonNullable<Epic["resolving"]>) => {
   const choices = resolving.choices ?? [];
   if (choices.length)
     return `${choices.map((choice) => choice.file).join(", ")} ${choices.length === 1 ? "waits" : "wait"} for you to pick a version, where you accept the goal.`;
+  if (!resolving.files.length && resolving.redo?.length)
+    return `${redoWaitingLine(resolving.redo)} Wait for its worker, or undo it where you accept the goal.`;
   return resolving.files.length
     ? `${atStart(resolving)} is being merged in and conflicts in ${resolving.files.join(", ")}. Wait for its worker, or undo it where you accept the goal.`
     : `${atStart(resolving)} is being merged in. Try again in a moment.`;

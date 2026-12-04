@@ -166,6 +166,14 @@ Not chosen:
   review, and a second computer could miss the published branch. A fetch that loses
   that race is asked again (`runtime/remote-fetch.ts`).
 
+- 2026-12-04: work a pick would drop is redone in the same merge. The suggestion says
+  what a worker then does; pressing the suggested button settles the file, keeps the
+  merge open and sends the dropped change, as a diff, to the worker of the task that
+  made it (`GoalUpdates.chooseTeamFile` with `redo`, `resolving.redo`). The merge is
+  committed when that worker ends. No task is made for it. Seen in the desktop app up
+  to the suggestion and the waiting state; the button was not pressed there, so no
+  worker redid anything outside the tests.
+
 ## Where it can still stall or mislead
 
 - **A teammate's pull request is known here only once its goal was opened.** Until
@@ -188,8 +196,12 @@ Not chosen:
 - **A renamed file** arrives as a delete and an add. The person is asked about the
   deleted path. A model's line says where it went, when the commit that deleted it
   added the new file; with no worker runtime connected nothing does.
-- **Taking the team's version of a file you changed** leaves your change to redo by
-  hand. The suggestion says so; no task is started for it.
+- **A redo is only offered with a suggestion.** With no worker runtime connected, or
+  when the person picks the other button, the dropped change is not redone and nothing
+  says so afterwards.
+- **A worker that redoes a change is not checked beyond the build.** It ends, the merge
+  is committed and built; whether the change landed in the right place is for the code
+  review of the pull request.
 - **A suggestion is a model's reading** of each side's change to that one file, cut at
   12,000 characters a side, and of the commits that made it. It has not seen the rest
   of the code, and nobody checks it.

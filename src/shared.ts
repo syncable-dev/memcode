@@ -440,6 +440,11 @@ export interface Epic {
       mine: "changed" | "deleted";
       theirs: "changed" | "deleted";
     }>;
+    /**
+     * Files where the person kept one version and the other side's change is still
+     * needed: a worker redoes that change before the merge is committed.
+     */
+    redo?: Array<{ file: string; kept: "mine" | "theirs" }>;
   };
   /**
    * On a project that publishes at finish: how the goal's branch stands on the remote.
@@ -1141,12 +1146,17 @@ export interface MemCodeAPI extends CodeReviewAPI {
   }>;
   /** Takes an update that still conflicts out again. */
   undoGoalUpdate(epicId: string): Promise<void>;
-  /** Settles a file one side deleted or replaced whole: this computer's version or the team's. */
+  /**
+   * Settles a file one side deleted or replaced whole: this computer's version or the
+   * team's. With `redo`, the other side's change is redone in the kept version by the
+   * worker of the task that made it, in the same merge.
+   */
   chooseTeamFile(
     epicId: string,
     file: string,
     side: "mine" | "theirs",
-  ): Promise<{ left: number; asked?: string; merged?: boolean }>;
+    redo?: boolean,
+  ): Promise<{ left: number; asked?: string; merged?: boolean; redoing?: boolean }>;
   /**
    * What each side did with the files waiting for a choice. `history` answers at once
    * from Git; `model` also asks the worker runtime's model which version to keep.

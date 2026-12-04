@@ -1838,6 +1838,7 @@ export async function createRuntime(
       dataDir: store.dir,
       state,
       reviewOptions: { dshAdmission: () => dshGate.admit("file advice") },
+      redoBy: (epicId, file) => goalUpdates.redoWorker(epicId, file),
     }),
   );
   // Where each goal's code is, for the Roadmap, and a shipped branch's tidy-up tried again.

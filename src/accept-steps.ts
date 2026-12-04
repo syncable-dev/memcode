@@ -5,6 +5,7 @@ import {
   type PullRequestStatus,
 } from "./pull-request";
 import type { MergeOrderLine, Standing } from "./review-queue";
+import type { Epic } from "./shared";
 
 /**
  * Accepting a goal, as the steps a person goes through from left to right: what ships,
@@ -56,6 +57,18 @@ export function acceptSteps(facts: AcceptFacts): AcceptStep[] {
 /** Why the goal waits, said where the files to choose between are listed right above. */
 export const choiceReason = (files: number): string =>
   `Pick a version of ${files === 1 ? "the file" : `the ${files} files`} above first.`;
+
+/**
+ * Why the goal waits when the block right above the steps already says what is going on:
+ * files to pick a version of, or a change being redone after the pick.
+ */
+export function waitsAbove(resolving: Epic["resolving"]): string | undefined {
+  const choices = resolving?.choices?.length ?? 0;
+  if (choices) return choiceReason(choices);
+  if (resolving?.redo?.length && !resolving.files.length)
+    return "Waiting for the change above to be redone.";
+  return undefined;
+}
 
 const needsSomeone: readonly Standing[] = ["bad", "warn"];
 

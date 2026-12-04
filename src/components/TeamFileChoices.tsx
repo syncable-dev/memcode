@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Sparkles } from "lucide-react";
+import { Sparkles, Wrench } from "lucide-react";
 import type { Epic } from "../shared";
 import { plural } from "../pull-request";
 import {
@@ -60,19 +60,22 @@ export function TeamFileChoices({ goal, notify }: { goal: Epic; notify: (message
     choices.length ? goal.resolving?.since : undefined,
   );
   if (!choices.length) return null;
-  const pick = async (file: string, side: Side) => {
-    const result = await window.memcode.chooseTeamFile(goal.id, file, side);
+  const pick = async (file: string, side: Side, redo: boolean) => {
+    const result = await window.memcode.chooseTeamFile(goal.id, file, side, redo);
     if (result.merged) notify("Merged. Pushing it to your team.");
+    else if (result.redoing) notify(`${result.asked} is redoing the change.`);
     else if (result.asked) notify(`${result.asked} is merging the rest.`);
   };
   const toldAbout = (file: string) => advice?.files.find((item) => item.file === file);
   const suggested = choices.flatMap((choice) => {
     const suggestion = suggestionOf(toldAbout(choice.file));
-    return suggestion ? [{ file: choice.file, side: suggestion.side }] : [];
+    return suggestion
+      ? [{ file: choice.file, side: suggestion.side, redo: !!suggestion.redo }]
+      : [];
   });
   const takeSuggestions = () =>
     act(async () => {
-      for (const { file, side } of suggested) await pick(file, side);
+      for (const { file, side, redo } of suggested) await pick(file, side, redo);
     });
   return (
     <section className="acceptance-choices" aria-label="Files to choose a version of">
@@ -102,7 +105,7 @@ export function TeamFileChoices({ goal, notify }: { goal: Epic; notify: (message
             model={advice?.model}
             alone={suggested.length === 1}
             busy={busy}
-            choose={(side) => void act(() => pick(choice.file, side))}
+            choose={(side, redo) => void act(() => pick(choice.file, side, redo))}
           />
         ))}
       </ul>
@@ -132,7 +135,8 @@ function FileChoiceRow({
   /** The only suggestion on the page: its button is the one to press. */
   alone: boolean;
   busy: boolean;
-  choose: (side: Side) => void;
+  /** `redo`: the other side's change is still needed and a worker redoes it. */
+  choose: (side: Side, redo: boolean) => void;
 }) {
   const about = fileChoice(choice);
   const suggestion = suggestionOf(told);
@@ -149,7 +153,7 @@ function FileChoiceRow({
               className={`button ${look(side)}`}
               disabled={busy}
               title={about[side]}
-              onClick={() => choose(side)}
+              onClick={() => choose(side, suggestion?.side === side && !!suggestion.redo)}
             >
               {sideButton[side]}
             </button>
@@ -173,16 +177,24 @@ function FileChoiceRow({
         <small>{about.line}</small>
       )}
       {suggestion && (
-        <p
+        <div
           className="choice-suggestion"
           title={model ? `Suggested by ${model}, which read both versions.` : undefined}
         >
-          <Sparkles size={12} aria-hidden />
-          <span>
-            <span className="sr-only">Suggestion: </span>
-            <strong>{suggestion.button}.</strong> {suggestion.why}
-          </span>
-        </p>
+          <p>
+            <Sparkles size={12} aria-hidden />
+            <span>
+              <span className="sr-only">Suggestion: </span>
+              <strong>{suggestion.button}.</strong> {suggestion.why}
+            </span>
+          </p>
+          {suggestion.redo && (
+            <p>
+              <Wrench size={12} aria-hidden />
+              <span>{suggestion.redo}</span>
+            </p>
+          )}
+        </div>
       )}
     </li>
   );

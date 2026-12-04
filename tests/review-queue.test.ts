@@ -172,6 +172,28 @@ test("a worker on the goal's branch puts it in progress, whatever the checks sai
   assert.deepEqual(pick(item), { group: "in-progress", status: "1 task running" });
 });
 
+test("a change being redone after the person picked a version is in progress, pull request or not", () => {
+  const item = only(
+    facts({
+      epics: [
+        goal("e6", {
+          resolving: {
+            taskId: "t1",
+            base: "the team's branch",
+            target: TARGET,
+            files: [],
+            since: NOW,
+            shared: true,
+            redo: [{ file: "tray.rs", kept: "theirs" }],
+          },
+        } as Partial<Epic>),
+      ],
+      pullRequests: [],
+    }),
+  );
+  assert.deepEqual(pick(item), { group: "in-progress", status: "Redoing your change" });
+});
+
 test("a worker resolving conflicts with the base is in progress", () => {
   const item = only(
     facts({

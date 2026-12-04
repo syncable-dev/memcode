@@ -163,11 +163,22 @@ what your team did, from each side's last commit that touched it. An image comes
 both pictures.
 
 Where a worker runtime is connected, its model then reads both sides' changes and says
-which version loses less work and what picking it means: "Take theirs. You keep your
-team's move and need to redo your reconnect in the new file." It is asked once per
+which version loses less work and what you keep by picking it: "Take theirs. You keep
+the tray where your team moved it." It is asked once per
 merge, when you open the goal, read-only, through your default worker's runtime
 (`runtime/team-file-advice.ts`). The suggested button is marked, and **Use suggestions**
-takes them all. With no runtime connected, or when the model can't tell (two pictures
+takes them all.
+
+Taking one version can drop work that is still needed: your team moved the file and you
+had changed the old one. The suggestion then names who puts it right ("FX-63 then adds
+your reconnect to src/widget/tray.rs"), and pressing the suggested button does both. The
+file is settled as picked, the merge stays open, and the worker of the task that made
+the dropped change gets that change as a diff with the instruction to redo it in the
+code as it is now (`GoalUpdates.chooseTeamFile` with `redo`). No new task is made. The
+merge is committed when that worker ends, then built and published like any other; the
+goal reads **Redoing your change** until then. If the worker stops, the drawer offers
+**Ask again** and **Undo**. Pressing the other button, or picking with no suggestion,
+redoes nothing. With no runtime connected, or when the model can't tell (two pictures
 with nothing in the history between them), there is no suggestion and the choice is
 yours as before. After the last choice, lines both sides
 changed in other files go to the worker; with none of those, the merge is committed and

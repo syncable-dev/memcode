@@ -243,14 +243,18 @@
   background: #f3f7f4;
 }
 .choice-suggestion {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
+  display: grid;
+  gap: 4px;
   padding-top: 8px;
   border-top: 1px solid var(--line);
   color: #253b2e;
 }
-.choice-suggestion > svg {
+.choice-suggestion > p {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.choice-suggestion svg {
   flex-shrink: 0;
   align-self: center;
   color: #18a894;

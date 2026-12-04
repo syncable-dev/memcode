@@ -6,7 +6,7 @@ import { isActive } from "../domain";
 import { currentPullRequest, shipsWith } from "../goal-work";
 import { shippedPullRequest } from "../goal-standing";
 import { plural } from "../pull-request";
-import { publishingLine } from "../team-work";
+import { publishingLine, redoingLine, redoWaitingLine } from "../team-work";
 import { mergeOrderOf, type ReviewFacts } from "../review-queue";
 import { Modal } from "./Dialogs";
 import { GoalOverlap } from "./GoalOverlap";
@@ -361,7 +361,9 @@ function BringBaseIn({
   const files = goal.resolving?.files ?? conflicts;
   // Files that wait for the person's choice come first: no worker is asked before that.
   if (goal.resolving?.choices?.length) return null;
-  if (!goal.updateNeeded && !files.length) return null;
+  // A version was picked and the other side's change is redone before the merge is committed.
+  const redo = goal.resolving?.redo ?? [];
+  if (!goal.updateNeeded && !files.length && !redo.length) return null;
   const bringIn = () =>
     act(async () => {
       const result = await window.memcode.updateGoalFromBase(goal.id);
@@ -381,18 +383,22 @@ function BringBaseIn({
     });
   const worker = mine.find((task) => task.id === goal.resolving?.taskId);
   const named = files.length > 3 ? plural(files.length, "file") : files.join(", ");
+  const working = worker && isActive(worker) ? worker.identifier : undefined;
+  const standing = files.length
+    ? working
+      ? `${working} is resolving ${named} with ${base}.`
+      : `${base} conflicts in ${named}. The goal's work is safe.`
+    : redo.length
+      ? working
+        ? redoingLine(working, redo)
+        : redoWaitingLine(redo)
+      : (goal.updateNeeded?.reason ?? `${base} moved ahead of this goal.`);
   return (
     <div className="acceptance-base">
-      <p>
-        {worker && isActive(worker)
-          ? `${worker.identifier} is resolving ${named} with ${base}.`
-          : files.length
-            ? `${base} conflicts in ${named}. The goal's work is safe.`
-            : (goal.updateNeeded?.reason ?? `${base} moved ahead of this goal.`)}
-      </p>
-      {!(worker && isActive(worker)) && (
+      <p>{standing}</p>
+      {!working && (
         <div>
-          {files.length ? (
+          {files.length || redo.length ? (
             <>
               <button className="button secondary" disabled={busy || running} onClick={() => void resolve()}>
                 {busy && <Spinner size={11} />}

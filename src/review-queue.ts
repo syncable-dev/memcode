@@ -11,6 +11,7 @@ import {
 import { currentPullRequest, isOnBranch } from "./goal-work";
 import { epicReadiness, plural, type EpicPullRequest, type PrReviewResult } from "./pull-request";
 import type { Epic, WorkItem } from "./shared";
+import { redoStatus } from "./team-work";
 
 /**
  * What the Review page lists: every goal whose work is heading into its base, grouped by
@@ -139,6 +140,10 @@ function openItem(facts: ReviewFacts, goal: Epic): ReviewItem | undefined {
       tone: "warn",
       detail: `You and your team both changed ${choices.map((choice) => choice.file).join(", ")}.`,
     });
+  // The version is picked; what it dropped is being redone before the merge is committed.
+  const redo = goal.resolving?.redo ?? [];
+  if (redo.length && !goal.resolving?.files.length)
+    return item({ group: "in-progress", status: redoStatus(redo), tone: "muted" });
   // Finished work that doesn't build stays on this computer until someone fixes it.
   if (goal.publishing?.state === "broken" && !goal.resolving && !readiness.active)
     return item({

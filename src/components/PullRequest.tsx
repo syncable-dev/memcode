@@ -24,7 +24,7 @@ import { isOnBranch, pullRequestOf } from "../goal-work";
 import MessageMarkdown from "./MessageMarkdown";
 import { ChecksStep, ReviewStep, useMergeChecks } from "./PrChecks";
 import { AcceptHeadline, AcceptStepTabs } from "./AcceptSteps";
-import { acceptSteps, choiceReason, stepToOpen, type AcceptStepId } from "../accept-steps";
+import { acceptSteps, stepToOpen, waitsAbove, type AcceptStepId } from "../accept-steps";
 import type { MergeOrderLine } from "../review-queue";
 import { Spinner } from "./UI";
 
@@ -114,7 +114,7 @@ function PullRequestContent({
     <PullRequestForm
       plan={plan}
       projectId={epic.projectId}
-      choices={epic.resolving?.choices?.length ?? 0}
+      waitsAbove={waitsAbove(epic.resolving)}
       reload={reload}
       notify={notify}
       onCreated={setResult}
@@ -128,7 +128,7 @@ function PullRequestContent({
 function PullRequestForm({
   plan,
   projectId,
-  choices,
+  waitsAbove,
   reload,
   notify,
   onCreated,
@@ -140,8 +140,8 @@ function PullRequestForm({
 }: {
   plan: PullRequestPlan;
   projectId: string;
-  /** How many files wait for the person to choose a version, listed above this form. */
-  choices: number;
+  /** Why the goal waits, when the block above this form already shows it. */
+  waitsAbove?: string;
   reload: () => void;
   notify: (message: string) => void;
   onCreated: (result: PullRequestResult) => void;
@@ -329,9 +329,9 @@ function PullRequestForm({
   );
   const ready = open && !pendingChanges && !checksLoading && gate.allowed;
   // What stops the goal's work from going out at all comes before what is left to push.
-  const reason = choices
-    ? choiceReason(choices)
-    : (plan.blocker ??
+  const reason =
+    waitsAbove ??
+    (plan.blocker ??
       (!plan.existing
         ? undefined
         : pendingChanges
