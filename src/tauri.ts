@@ -462,6 +462,7 @@ export async function installNativeBridge(): Promise<void> {
     updateGoalFromBase: (epicId) => call("epic:update-from-base", { epicId }),
     chooseTeamFile: (epicId, file, side) =>
       call("epic:choose-team-file", { epicId, file, side }),
+    teamFileAdvice: (epicId, from) => call("epic:team-file-advice", { epicId, from }),
     resolveGoalUpdate: (epicId) => call("epic:resolve-update", { epicId }),
     undoGoalUpdate: (epicId) => call("epic:undo-update", { epicId }),
     goalStandings: (projectId, refresh) =>

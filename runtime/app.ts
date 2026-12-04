@@ -91,6 +91,7 @@ import {
 import { GoalUpdates, registerGoalUpdates, stillResolving } from "./goal-updates";
 import { GoalPlacement, registerGoalPlacement } from "./goal-placement";
 import { GoalPlanner, registerGoalPlanner } from "./goal-planner";
+import { registerTeamFileAdvice, TeamFileAdviser } from "./team-file-advice";
 import { GoalOverlaps, registerGoalOverlaps } from "./goal-overlap";
 import { readWorkerChanges as readGoalChanges } from "./changes";
 import { registerConnections } from "./worker-connections";
@@ -1831,6 +1832,14 @@ export async function createRuntime(
     },
   });
   registerGoalUpdates(register, goalUpdates);
+  registerTeamFileAdvice(
+    register,
+    new TeamFileAdviser({
+      dataDir: store.dir,
+      state,
+      reviewOptions: { dshAdmission: () => dshGate.admit("file advice") },
+    }),
+  );
   // Where each goal's code is, for the Roadmap, and a shipped branch's tidy-up tried again.
   registerGoalStandings(
     register,

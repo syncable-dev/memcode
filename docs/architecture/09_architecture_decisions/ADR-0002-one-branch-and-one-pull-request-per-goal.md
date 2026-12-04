@@ -153,6 +153,19 @@ Not chosen:
   the desktop app on test data with a stand-in for GitHub; the new task's worker was not
   run there.
 
+- 2026-12-04: a file waiting for **Keep mine** or **Take theirs** says what each side
+  did with it, shows both pictures of an image, and carries a suggestion with what
+  picking it means (`runtime/team-file-advice.ts`). The lines come from Git's history at
+  once; the suggestion from the default worker runtime's model, asked read-only once
+  per merge when the goal is opened. Seen in the desktop app on a real half-finished
+  merge, with Codex answering.
+
+- 2026-12-04: two fetches of one branch at the same moment no longer fail. Opening a
+  goal fetched its branch from the pull request plan and from the checks at once; after
+  a teammate's push Git refused one of them, the drawer showed Git's error over the
+  review, and a second computer could miss the published branch. A fetch that loses
+  that race is asked again (`runtime/remote-fetch.ts`).
+
 ## Where it can still stall or mislead
 
 - **A teammate's pull request is known here only once its goal was opened.** Until
@@ -173,7 +186,13 @@ Not chosen:
   replaced whole ("merge it yourself"). Teammates' work on the goal's own branch asks
   the person instead; the same choice has not been given to **Bring main into this goal**.
 - **A renamed file** arrives as a delete and an add. The person is asked about the
-  deleted path; nothing tells them it lives on under another name.
+  deleted path. A model's line says where it went, when the commit that deleted it
+  added the new file; with no worker runtime connected nothing does.
+- **Taking the team's version of a file you changed** leaves your change to redo by
+  hand. The suggestion says so; no task is started for it.
+- **A suggestion is a model's reading** of each side's change to that one file, cut at
+  12,000 characters a side, and of the commits that made it. It has not seen the rest
+  of the code, and nobody checks it.
 - **A long-running worker holds the goal's other finished tasks** on that computer:
   they are published only when the folder is quiet.
 - **Work that isn't committed and overlaps incoming changes** (a failed or stopped

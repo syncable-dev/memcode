@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fileChoice, publishingLine } from "../src/team-work";
+import { fileChoice, publishingLine, sideLine, suggestionOf } from "../src/team-work";
 
 test("how a goal's work reaches the team reads as a status, not a sentence about the feature", () => {
   assert.equal(publishingLine({}, undefined), "Pushes only when you click");
@@ -38,4 +38,23 @@ test("a file both sides changed says what each did, and each button what it does
     mine: "Keeps your version",
     theirs: "Keeps their version",
   });
+});
+
+test("what a side did with a file reads as one line from its last commit", () => {
+  const commit = { subject: "Move the tray into widget/", author: "Maria" };
+  assert.equal(sideLine({ did: "deleted", ...commit }, "theirs"), "Deleted by Maria in “Move the tray into widget/”");
+  assert.equal(sideLine({ did: "changed", ...commit }, "mine"), "Changed in “Move the tray into widget/”");
+  assert.equal(sideLine({ did: "deleted" }, "theirs"), "Deleted");
+  assert.equal(sideLine({ did: "changed", author: "Maria" }, "theirs"), "Changed by Maria");
+});
+
+test("a suggestion names the button to press, and a file without one is left to the person", () => {
+  const tray = { file: "tray.rs", mine: "m", theirs: "t", suggest: "theirs" as const, why: "Their tray is the one in use." };
+  assert.deepEqual(suggestionOf(tray), {
+    side: "theirs",
+    button: "Take theirs",
+    why: "Their tray is the one in use.",
+  });
+  assert.equal(suggestionOf({ file: "icon.png", mine: "m", theirs: "t" }), undefined);
+  assert.equal(suggestionOf(undefined), undefined);
 });

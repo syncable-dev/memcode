@@ -151,9 +151,28 @@
   background: #fdf7ea;
   font-size: 12px;
 }
+.acceptance-choices > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 30px;
+}
+.acceptance-choices > header .button {
+  padding: 7px 12px;
+  flex-shrink: 0;
+}
 .acceptance-choices p {
   margin: 0;
   line-height: 1.5;
+}
+.choices-comparing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 11px;
 }
 .acceptance-choices ul {
   display: grid;
@@ -163,33 +182,78 @@
   list-style: none;
 }
 .acceptance-choices li {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+}
+.choice-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--white);
 }
-.acceptance-choices li > div:first-child {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  max-width: 52ch;
-}
-.acceptance-choices li > div:last-child {
+.choice-head > div {
   display: flex;
   gap: 6px;
 }
+.choice-head .button.suggested {
+  border-color: #18a894;
+  color: #0d7f70;
+}
 .acceptance-choices code {
   font: 12px var(--mono);
+  overflow-wrap: anywhere;
 }
 .acceptance-choices small {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
+}
+.choice-sides {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.choice-sides dt {
+  color: var(--muted);
+}
+.choice-sides dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.choice-sides img {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f3f7f4;
+}
+.choice-suggestion {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: #253b2e;
+}
+.choice-suggestion > svg {
+  flex-shrink: 0;
+  align-self: center;
+  color: #18a894;
 }
 .acceptance-choices > .text-button {
   justify-self: start;

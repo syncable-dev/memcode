@@ -1147,6 +1147,14 @@ export interface MemCodeAPI extends CodeReviewAPI {
     file: string,
     side: "mine" | "theirs",
   ): Promise<{ left: number; asked?: string; merged?: boolean }>;
+  /**
+   * What each side did with the files waiting for a choice. `history` answers at once
+   * from Git; `model` also asks the worker runtime's model which version to keep.
+   */
+  teamFileAdvice(
+    epicId: string,
+    from: "history" | "model",
+  ): Promise<import("./team-work").TeamFileAdvice>;
   /** What Git on this computer says about each open goal's branch. */
   goalStandings(
     projectId: string,

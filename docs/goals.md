@@ -158,8 +158,18 @@ combine: you changed a file your team deleted, your team changed one you deleted
 both replaced a file that isn't text (`runtime/team-conflicts.ts`). The merge stays in
 the goal's folder, with the rest of your team's changes in, and the goal reads **Pick a
 version** in the acceptance lane and on the Roadmap. The accept drawer lists each such
-file, says what each side did, and offers **Keep mine** and **Take theirs**; each
-button's tooltip says what it does to the file. After the last choice, lines both sides
+file with **Keep mine** and **Take theirs**, and under it what you did with the file and
+what your team did, from each side's last commit that touched it. An image comes with
+both pictures.
+
+Where a worker runtime is connected, its model then reads both sides' changes and says
+which version loses less work and what picking it means: "Take theirs. You keep your
+team's move and need to redo your reconnect in the new file." It is asked once per
+merge, when you open the goal, read-only, through your default worker's runtime
+(`runtime/team-file-advice.ts`). The suggested button is marked, and **Use suggestions**
+takes them all. With no runtime connected, or when the model can't tell (two pictures
+with nothing in the history between them), there is no suggestion and the choice is
+yours as before. After the last choice, lines both sides
 changed in other files go to the worker; with none of those, the merge is committed and
 the goal's work is built and published. **Decide later** takes your team's changes out
 again. No worker is asked and no worker of another task starts in the goal while a file
