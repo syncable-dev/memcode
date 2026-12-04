@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { childEnv, exec, git } from "./local";
+import { refetchIfRaced } from "./remote-fetch";
 
 /**
  * The Git side of the checks before Merge. Each check works in a temporary checkout
@@ -204,14 +205,16 @@ async function hasCommit(cwd: string, sha: string): Promise<boolean> {
 
 async function network(cwd: string, args: string[]): Promise<string> {
   try {
-    const { stdout } = await exec("git", args, {
-      cwd,
-      windowsHide: true,
-      encoding: "utf8",
-      timeout: networkTimeoutMs,
-      maxBuffer: 4 * 1024 * 1024,
-      env: { ...childEnv(), GIT_TERMINAL_PROMPT: "0" },
-    });
+    const { stdout } = await refetchIfRaced(() =>
+      exec("git", args, {
+        cwd,
+        windowsHide: true,
+        encoding: "utf8",
+        timeout: networkTimeoutMs,
+        maxBuffer: 4 * 1024 * 1024,
+        env: { ...childEnv(), GIT_TERMINAL_PROMPT: "0" },
+      }),
+    );
     return stdout.trim();
   } catch (error) {
     throw new Error(lastLine(error));

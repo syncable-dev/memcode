@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { childEnv, findCommand, type Command } from "./commands";
 import { exec, git } from "./local";
+import { refetchIfRaced } from "./remote-fetch";
 import type { BaseReason } from "../src/branches";
 
 /** Where new work starts and how the team names its branches. */
@@ -321,7 +322,6 @@ function mergedBranchFrom(subject: string, base: string): MergedBranch[] {
   return [];
 }
 
-/** Fetches one branch from a remote, giving up quietly when the network does not answer. */
 /** Someone pushed it since the last fetch. Offline, what Git here knows has to do. */
 export async function isPushed(
   cwd: string,
@@ -340,11 +340,14 @@ export async function isPushed(
   );
 }
 
+/** Fetches one branch from a remote, giving up quietly when the network does not answer. */
 export async function fetchBranch(cwd: string, remote: string, branch: string) {
-  await exec("git", ["fetch", "--quiet", remote, branch], {
-    cwd,
-    windowsHide: true,
-    timeout: networkTimeoutMs,
-    env: { ...childEnv(), GIT_TERMINAL_PROMPT: "0" },
-  }).catch(() => undefined);
+  await refetchIfRaced(() =>
+    exec("git", ["fetch", "--quiet", remote, branch], {
+      cwd,
+      windowsHide: true,
+      timeout: networkTimeoutMs,
+      env: { ...childEnv(), GIT_TERMINAL_PROMPT: "0" },
+    }),
+  ).catch(() => undefined);
 }

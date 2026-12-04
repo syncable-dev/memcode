@@ -6,6 +6,7 @@ import { childEnv } from "./commands";
 import { exec, git, now } from "./local";
 import { mergeOrUndo, type GoalUpdates, type ReadChanges } from "./goal-updates";
 import type { BuildVerdict } from "./goal-build";
+import { refetchIfRaced } from "./remote-fetch";
 
 /**
  * Publishing a goal's work on a shared project (ADR-0002): each finished task's files in
@@ -175,7 +176,9 @@ const firstLine = (error: unknown) =>
 async function fetchBranch(cwd: string, remote: string, branch: string): Promise<string | undefined> {
   const ref = `refs/remotes/${remote}/${branch}`;
   try {
-    await remoteGit(cwd, ["fetch", "-q", remote, `+refs/heads/${branch}:${ref}`]);
+    await refetchIfRaced(() =>
+      remoteGit(cwd, ["fetch", "-q", remote, `+refs/heads/${branch}:${ref}`]),
+    );
   } catch (error) {
     if (/couldn't find remote ref|could not find remote ref/i.test((error as Error).message))
       return undefined;
@@ -194,9 +197,14 @@ export async function joinPublishedBranch(cwd: string, branch: string): Promise<
   if (!remote) return false;
   const theirs = await fetchBranch(cwd, remote, branch).catch(() => undefined);
   if (!theirs) return false;
-  // Opening the goal to review may have brought it here a moment ago.
-  if (!(await refExists(cwd, `refs/heads/${branch}`)))
-    await git(cwd, ["branch", "--track", branch, `refs/remotes/${remote}/${branch}`]);
+  // Opening the goal to review may have brought it here a moment ago, or be doing so right now.
+  const isHere = () => refExists(cwd, `refs/heads/${branch}`);
+  if (!(await isHere()))
+    await git(cwd, ["branch", "--track", branch, `refs/remotes/${remote}/${branch}`]).catch(
+      async (error: Error) => {
+        if (!(await isHere())) throw error;
+      },
+    );
   return true;
 }
 

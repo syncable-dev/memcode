@@ -114,8 +114,11 @@ function StaleNotice({ checks }: { checks: MergeChecks }) {
   const problem = checks.error ?? checks.view?.error;
   if (!problem || !(checks.review || checks.proposedMerge)) return null;
   return (
-    <p className="pr-notice" title={problem}>
-      The latest commits couldn't be read, so these results may be old.
+    <p className="pr-notice pr-stale" title={problem}>
+      Couldn't check for new commits. These are the last results.
+      <button type="button" disabled={checks.loading} onClick={() => checks.run()}>
+        Try again
+      </button>
     </p>
   );
 }
