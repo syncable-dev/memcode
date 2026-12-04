@@ -25,6 +25,20 @@ export const isOnBranch = (task: Task, goal: Goal): boolean =>
   (!task.run.branch || task.run.branch === goal.branch) &&
   (isRunning(task) || hasWorked(task));
 
+/**
+ * A teammate's worker did it on another computer and it waits in review. Where goals
+ * publish their work when a task finishes, that work is on the goal's branch.
+ */
+export const isTeammatesWork = (task: Task, goal: Goal): boolean =>
+  task.epicId === goal.id &&
+  !!goal.branch &&
+  task.run.state === "idle" &&
+  task.stage === "review";
+
+/** It ships with the goal's branch: worked on here, or by a teammate where goals publish. */
+export const shipsWith = (task: Task, goal: Goal, publishes = false): boolean =>
+  isOnBranch(task, goal) || (publishes && isTeammatesWork(task, goal));
+
 /** Its worker stopped before it was done, and what it left is in the branch's files. */
 export function isUnfinished(task: Task): boolean {
   if (task.stage === "done" || isRunning(task) || !hasWorked(task)) return false;

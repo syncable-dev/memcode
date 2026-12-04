@@ -327,25 +327,39 @@ test("two computers that start a goal before they have heard of each other can b
   }
 });
 
+const publisherOf = (c: Computer) =>
+  new GoalPublisher({
+    state: () => c.state,
+    changed: async () => {},
+    readChanges: async (task) =>
+      ({ checkpoints: [{ files: [{ path: `${task.id}.ts` }] }] }) as never,
+    updates: new GoalUpdates({ state: () => c.state, changed: async () => {} }),
+  });
+
+/** A shared project whose people said yes to pushing each goal's work when a task finishes. */
+const publishAtFinish = (c: Computer) => {
+  c.state.sharedProjectLinks = [
+    { projectId: "p1", sharedProjectId: "s1" } as SharedProjectLink,
+  ];
+  c.project.publishAtFinish = true;
+};
+
+/** What the shared board tells another computer: the goal's branch, and a card in review. */
+const fromTheBoard = (c: Computer, author: Computer, id: string, title: string) => {
+  c.goal.branch = author.goal.branch;
+  c.goal.baseRevision = author.goal.baseRevision;
+  c.goal.boardBranch = { branch: author.goal.branch! };
+  const card = c.task(id, title);
+  card.stage = "review";
+  return card;
+};
+
 test("on a project that publishes, a second computer joins the goal's published branch", async () => {
   const t = await team();
   try {
     const a = await t.computer("a-publishes");
     const b = await t.computer("b-publishes");
-    const publisherOf = (c: Computer) =>
-      new GoalPublisher({
-        state: () => c.state,
-        changed: async () => {},
-        readChanges: async (task) =>
-          ({ checkpoints: [{ files: [{ path: `${task.id}.ts` }] }] }) as never,
-        updates: new GoalUpdates({ state: () => c.state, changed: async () => {} }),
-      });
-    for (const c of [a, b]) {
-      c.state.sharedProjectLinks = [
-        { projectId: "p1", sharedProjectId: "s1" } as SharedProjectLink,
-      ];
-      c.project.publishAtFinish = true;
-    }
+    for (const c of [a, b]) publishAtFinish(c);
     const mine = await a.work(a.task("t1", "Show the total"));
     mine.run.finishedAt = AT;
     await publisherOf(a).workerEnded(mine);
@@ -375,10 +389,63 @@ test("on a project that publishes, a second computer joins the goal's published 
     assert.deepEqual(published.split("\n").sort(), ["T1: Show the total", "T2: Pay by card"]);
 
     // Back on the first computer, the next worker starts with the second one's work in its folder.
+    assert.equal((await b.service.plan("goal")).writtenElsewhere, undefined, "with work of its own in it");
     const next = await a.work(a.task("t3", "Send a receipt"));
     assert.equal(
       await readFile(join(next.run.workspace!, "t2.ts"), "utf8"),
       "export const t2 = 1;\n",
+    );
+  } finally {
+    await t.end();
+  }
+});
+
+test("opening a teammate's goal to review gets its branch onto a computer that never ran it", async () => {
+  const t = await team();
+  try {
+    const author = await t.computer("a-author");
+    const reviewer = await t.computer("b-reviewer");
+    for (const c of [author, reviewer]) publishAtFinish(c);
+    const mine = await author.work(author.task("t1", "Show the total"));
+    mine.run.finishedAt = AT;
+    await publisherOf(author).workerEnded(mine);
+    const branch = author.goal.branch!;
+    fromTheBoard(reviewer, author, "t1", "Show the total");
+    reviewer.github.pr = onGitHub(7, "OPEN");
+
+    const plan = await reviewer.service.plan("goal");
+
+    assert.equal(plan.blocker, undefined);
+    assert.equal(plan.readiness.total, 1, "the teammate's card ships with it");
+    assert.equal(plan.ahead, 0, "nothing of it is left to push from here");
+    assert.equal(plan.existing?.number, 7, "the pull request the author's computer opened");
+    assert.equal(plan.writtenElsewhere, true, "its title and description are its authors'");
+    assert.equal(
+      await git(reviewer.root, ["rev-parse", `refs/heads/${branch}`]),
+      await git(author.root, ["rev-parse", `refs/remotes/origin/${branch}`]),
+    );
+    assert.equal(
+      await git(reviewer.root, ["branch", "--show-current"]),
+      "main",
+      "the project's own folder stays on its branch",
+    );
+  } finally {
+    await t.end();
+  }
+});
+
+test("a teammate's goal that isn't on the remote yet says where its code is", async () => {
+  const t = await team();
+  try {
+    const author = await t.computer("a-unpublished");
+    const reviewer = await t.computer("b-early");
+    for (const c of [author, reviewer]) publishAtFinish(c);
+    await author.work(author.task("t1", "Show the total"));
+    fromTheBoard(reviewer, author, "t1", "Show the total");
+
+    assert.equal(
+      (await reviewer.service.plan("goal")).blocker,
+      `${author.goal.branch} isn't on the remote yet: this goal's code is still on a teammate's computer.`,
     );
   } finally {
     await t.end();
@@ -833,4 +900,26 @@ test("what was being brought into a branch that shipped holds nothing up", () =>
   const state = { tasks: [], epics: [goal], projects: [], pullRequests: [] } as never as AppState;
   shipBranch(state, goal, "feat/a", AT);
   assert.equal(goal.resolving, undefined);
+});
+
+test("accepting a teammate's goal here finishes their cards in review, where goals publish", () => {
+  const card = (id: string, stage: string) =>
+    ({ id, epicId: "goal", stage, run: { state: "idle" } }) as never as WorkItem;
+  const merged = (publishAtFinish: boolean) => {
+    const goal = { id: "goal", projectId: "p", identifier: "EP-01", title: "G", branch: "feat/a" } as never as Epic;
+    const state = {
+      tasks: [card("reviewed", "review"), card("at-work", "working")],
+      epics: [goal],
+      projects: [{ id: "p", publishAtFinish }],
+      pullRequests: [],
+    } as never as AppState;
+    const finished = shipBranch(state, goal, "feat/a", AT);
+    return { finished, stages: state.tasks.map((task) => task.stage) };
+  };
+  assert.deepEqual(merged(true), { finished: 1, stages: ["done", "working"] });
+  assert.deepEqual(
+    merged(false),
+    { finished: 0, stages: ["review", "working"] },
+    "without publishing, a card in review with no worker here is not in the branch",
+  );
 });

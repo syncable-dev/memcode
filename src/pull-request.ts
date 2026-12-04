@@ -1,5 +1,5 @@
 import { isActive } from "./domain";
-import { isOnBranch, isUnfinished, openTasks } from "./goal-work";
+import { isUnfinished, openTasks, shipsWith } from "./goal-work";
 import type { HandoffAttribution } from "./handoff";
 import type { Epic, WorkItem } from "./shared";
 
@@ -86,6 +86,11 @@ export interface PullRequestPlan {
   uncommitted: string[];
   /** Commits the remote doesn't have yet. */
   ahead: number;
+  /**
+   * Nothing of the goal was worked on here: teammates opened its pull request, and its
+   * title and description are theirs to write.
+   */
+  writtenElsewhere?: boolean;
   remote?: string;
   github?: GitHubRepository;
   readiness: EpicReadiness;
@@ -123,8 +128,10 @@ export interface PullRequestResult {
 export function epicReadiness(
   tasks: WorkItem[],
   goal: Pick<Epic, "id" | "branch">,
+  /** The project pushes each goal's work when a task finishes, so teammates' is on the branch. */
+  publishes = false,
 ): EpicReadiness {
-  const stories = tasks.filter((task) => isOnBranch(task, goal));
+  const stories = tasks.filter((task) => shipsWith(task, goal, publishes));
   const ready = stories.filter(
     (task) =>
       (task.stage === "review" || task.stage === "done") && !isUnfinished(task),
@@ -134,7 +141,8 @@ export function epicReadiness(
     total: stories.length,
     ready,
     active,
-    waiting: openTasks(tasks, goal).filter((task) => !isOnBranch(task, goal)).length,
+    waiting: openTasks(tasks, goal).filter((task) => !shipsWith(task, goal, publishes))
+      .length,
     unfinished: stories.filter(isUnfinished).length,
     isReady: stories.length > 0 && ready === stories.length && active === 0,
   };
@@ -263,6 +271,8 @@ export interface PrChecksView {
   command?: string[];
   /** The goal's tasks a finding can be sent to. */
   tasks: FixCandidate[];
+  /** A new task on this computer can fix a finding: the goal's code is published. */
+  canFixHere?: boolean;
 }
 
 /** What the Code review step knows of a goal's task when a finding is to be fixed. */
@@ -271,6 +281,8 @@ export interface FixCandidate extends PrTaskOption {
   finishedAt?: string;
   /** Its worker is running now. */
   active?: boolean;
+  /** A worker on this computer worked on it: there is one here to send a finding to. */
+  ranHere?: boolean;
   /** Its worker is someone else's: who to ask. */
   elsewhere?: string;
 }
@@ -283,6 +295,7 @@ export function fixCandidate(task: WorkItem): FixCandidate {
     title: task.title,
     ...(task.run.finishedAt ? { finishedAt: task.run.finishedAt } : {}),
     ...(isActive(task) ? { active: true } : {}),
+    ...(task.run.state !== "idle" ? { ranHere: true } : {}),
     ...(task.sharedSession && !task.sharedRunIsYours
       ? { elsewhere: task.sharedSession.owner.name || "a teammate" }
       : {}),
@@ -310,6 +323,20 @@ export function fixTarget(
   return lastToFinish(here) ?? (owners.length ? lastToFinish(pool) ?? owners[0] : undefined);
 }
 
+/**
+ * How a finding gets fixed when the person says so: by its task's worker on this
+ * computer, by a new task here when the code is a teammate's and is published, or by
+ * asking the teammate's worker when the code isn't here. Nothing when nobody can.
+ */
+export function fixWay(
+  target: FixCandidate | undefined,
+  canFixHere: boolean,
+): "worker" | "new-task" | "ask" | undefined {
+  if (target?.ranHere && !target.elsewhere) return "worker";
+  if (canFixHere) return "new-task";
+  return target?.elsewhere ? "ask" : undefined;
+}
+
 /** How a finding sent to a worker stands: its worker is on it, has finished since, or hasn't started. */
 export function fixStanding(
   fix: { taskId: string; at: string },
@@ -321,11 +348,18 @@ export function fixStanding(
 
 export interface PrFix {
   findingId: string;
-  taskId: string;
+  /** The task whose worker fixes it. Without one, a new task on this computer does. */
+  taskId?: string;
 }
 
 export interface PrFixesResult {
-  sent: { taskId: string; identifier: string; findings: number }[];
+  sent: {
+    taskId: string;
+    identifier: string;
+    findings: number;
+    /** A new task was made for them, and why its worker didn't start. */
+    notStarted?: string;
+  }[];
 }
 
 /** How long the build and test command may run on the proposed merge. */

@@ -148,6 +148,19 @@
 .pr-fix-standing.fixed {
   color: #0d7f70;
 }
+.pr-finding-ask {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #687d6e;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.pr-finding-ask:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .pr-fix-standing:hover:not(:disabled) {
   text-decoration: underline;
   text-underline-offset: 2px;

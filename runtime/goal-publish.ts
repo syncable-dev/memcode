@@ -1,7 +1,7 @@
 import type { AppState, Epic, Project, WorkItem } from "../src/shared";
 import { isActive } from "../src/domain";
 import { isOnBranch } from "../src/goal-work";
-import { primaryRemote } from "./branch-strategy";
+import { primaryRemote, refExists } from "./branch-strategy";
 import { childEnv } from "./commands";
 import { exec, git, now } from "./local";
 import { mergeOrUndo, type GoalUpdates, type ReadChanges } from "./goal-updates";
@@ -194,7 +194,9 @@ export async function joinPublishedBranch(cwd: string, branch: string): Promise<
   if (!remote) return false;
   const theirs = await fetchBranch(cwd, remote, branch).catch(() => undefined);
   if (!theirs) return false;
-  await git(cwd, ["branch", "--track", branch, `refs/remotes/${remote}/${branch}`]);
+  // Opening the goal to review may have brought it here a moment ago.
+  if (!(await refExists(cwd, `refs/heads/${branch}`)))
+    await git(cwd, ["branch", "--track", branch, `refs/remotes/${remote}/${branch}`]);
   return true;
 }
 

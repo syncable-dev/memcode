@@ -3,7 +3,7 @@ import { ArrowUpRight, CircleCheck, GitMerge, GitPullRequest, RefreshCw, Undo2 }
 import type { AppState, Epic, Project, WorkItem } from "../shared";
 import type { WorkerChanges } from "../changes";
 import { isActive } from "../domain";
-import { currentPullRequest, isOnBranch } from "../goal-work";
+import { currentPullRequest, shipsWith } from "../goal-work";
 import { shippedPullRequest } from "../goal-standing";
 import { plural } from "../pull-request";
 import { mergeOrderOf, type ReviewFacts } from "../review-queue";
@@ -22,6 +22,7 @@ export function reviewFacts(state: AppState, projectId: string): ReviewFacts {
     pullRequests: state.pullRequests,
     pullRequestChecks: state.pullRequestChecks,
     goalOverlaps: state.goalOverlaps,
+    publishes: !!state.projects.find((project) => project.id === projectId)?.publishAtFinish,
     now: new Date().toISOString(),
   };
 }
@@ -115,7 +116,7 @@ function tasksOf(facts: ReviewFacts, goal: Epic, shipped: boolean): WorkItem[] {
   return facts.tasks.filter((task) =>
     shipped
       ? task.epicId === goal.id && (!merged || task.run.branch === merged.branch)
-      : isOnBranch(task, goal),
+      : shipsWith(task, goal, facts.publishes),
   ) as WorkItem[];
 }
 

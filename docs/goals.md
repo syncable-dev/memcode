@@ -89,7 +89,10 @@ words how it stands, and the drawer opens on the first one that needs someone:
    when several did, and the task that worked last on this computer when none did; you
    can pick another). The finding then says whose worker is fixing it, and that it is
    fixed once that worker has finished. A task whose worker is someone else's reads
-   **Ask _name_** instead: the request waits for them to allow it.
+   **Ask _name_** instead: the request waits for them to allow it. Where the project
+   publishes each goal's work, a teammate's code is fixed on your own computer:
+   **Fix here** starts a new task in the goal for it, and **or ask _name_** beside it
+   still sends it to their worker.
 3. **Checks**: the build of the proposed merge, GitHub's checks and approvals, and the
    goals that change the same files, with the choices for them.
 4. **Merge**: the pull request's title and description, and the steps the button takes.
@@ -163,6 +166,22 @@ theirs**. After the last choice, lines both sides changed in other files go to t
 worker; with none of those, the merge is committed and the goal's work is built and
 published. **Not now** takes your team's changes out again. No worker is asked and no
 worker of another task starts in the goal while a file waits.
+
+### Review a teammate's goal on your own computer
+
+A goal you never ran a task of still reaches your acceptance lane when its cards are in
+review: where goals publish, a card in review that no worker ran here is a teammate's,
+and its work is on the goal's branch (`shipsWith` in `src/goal-work.ts`). The goal reads
+**Ready to review**. Opening it fetches the goal's branch from the remote into the
+project's repository (`getPublishedBranch` in `runtime/pull-request.ts`); no folder
+changes branch. MemCode then finds the pull request your teammate's computer opened,
+lists the cards that ship with it, and runs the code review and the proposed merge on
+this computer. You can accept and merge it, which moves your teammates' cards in review
+to **Done** too, or fix a finding with **Fix here**.
+
+The **Merge** step shows no title or description for such a goal: your team wrote them,
+and they are read and changed on GitHub. A goal whose branch isn't on the remote yet
+says that its code is still on a teammate's computer.
 
 Work that isn't committed and that the incoming changes would overwrite holds the
 publish, with the reason in the drawer. Turned off, or on a personal project, nothing
@@ -410,6 +429,15 @@ task whose scope covers it. When several tasks qualify, the one whose worker fin
 last gets it; when none does, the task that worked last on this computer. A worker here
 is preferred to someone else's, and you can pick another task beside the button. **Fix
 all N here** sends every open finding that has a worker on this computer.
+
+**Fix here** is for code no worker on this computer wrote, on a project that publishes
+each goal's work (`fixWay` in `src/pull-request.ts`). It makes one new task in the goal,
+of kind Fix, with the findings as its brief, and starts its worker on this computer
+(`PrChecks.fixHere` in `runtime/pr-checks.ts`). Nobody else's worker is asked or run.
+The task works in the goal's folder here, which joins the goal's published branch, and
+when it finishes its fix is built and pushed to the same pull request like any other
+task's. **Fix all N here** sends several findings to one such task. If its worker can't
+start, the card stays on the board to start by hand and the message says why.
 
 Each task gets one follow-up through the same queue as **Request fixes** in task
 review, naming the review, the commits it read and each finding, and asking for the fix

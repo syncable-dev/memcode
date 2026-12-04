@@ -144,8 +144,24 @@ Not chosen:
   `GoalUpdates.chooseTeamFile`). After the last choice the worker gets what is left, or
   the merge is committed and the goal goes on to be built and published.
 
+- 2026-12-04: decision 5 for a teammate's code, and reviewing a goal that was never run
+  here. A card in review that no worker ran here counts as shipping with the goal's
+  branch (`shipsWith`), so the goal reads **Ready to review**. Opening it fetches the
+  branch (`getPublishedBranch`) and adopts the pull request. **Fix here** on a finding
+  starts a new task in the goal on the reviewer's computer (`PrChecks.fixHere`); nobody
+  else's worker is run. Accepting there finishes teammates' cards in review too. Seen in
+  the desktop app on test data with a stand-in for GitHub; the new task's worker was not
+  run there.
+
 ## Where it can still stall or mislead
 
+- **A teammate's pull request is known here only once its goal was opened.** Until
+  then the lane reads **Ready to review** without its number or its checks.
+- **The pull request's description lists only the tasks of the computer that opened
+  it.** Tasks other computers finish later, a reviewer's fix task among them, are not
+  added to it.
+- **A card moved to a review lane by hand** on a project that publishes counts as
+  shipping with the goal, though nothing of it is on the branch.
 - **Work that builds but is wrong.** Decision 8 catches what the build and test command
   catches. A project without one, or with thin tests, still shares work that breaks a
   teammate's. Two designs that cannot both stand still need people, and Decisions are
@@ -176,9 +192,8 @@ Not chosen:
 
 - Two computers that both start a goal before either has published still get a branch
   each: the first to publish wins the name, and the other's work has to be brought over.
-- Fetching a goal's branch when a teammate only opens it to review, and showing its
-  tasks and changes from the fetched branch instead of the copy sent through MemSync.
-- Decision 5 for someone else's task: a fix worker on the reviewer's computer.
+- Showing a teammate's task's changes from the fetched branch instead of the copy sent
+  through MemSync.
 - Publishing while a follow-up is queued for the same task: the turn's end publishes
   before the queue is dispatched, which has not been checked under load.
 - Fleet's declarations crossing computers, and Decisions shared between people.

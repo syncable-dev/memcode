@@ -109,6 +109,7 @@ export function Roadmap({
     pullRequests,
     pullRequestChecks,
     goalOverlaps,
+    publishes: !!project.publishAtFinish,
     now: new Date().toISOString(),
   };
   const openPullRequestPage = (epic: Epic, url: string) =>
@@ -268,7 +269,7 @@ export function Roadmap({
                     ).length;
                     const allDone =
                       stories.length > 0 && completed === stories.length;
-                    const readiness = epicReadiness(stories, epic);
+                    const readiness = epicReadiness(stories, epic, reviewFacts.publishes);
                     const merged = mergedPullRequests(pullRequests, epic);
                     const unfolded = expanded.has(epic.id);
                     const started = stories.some(

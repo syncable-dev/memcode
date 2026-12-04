@@ -12,6 +12,7 @@ import {
   fixCandidate,
   fixStanding,
   fixTarget,
+  fixWay,
   formatCommand,
   gitHubRow,
   parseCommandLine,
@@ -147,6 +148,8 @@ export function ReviewStep({
           review={checks.review}
           base={base}
           tasks={checks.tasks}
+          canFixHere={!!checks.view?.canFixHere}
+          settled={!!checks.view}
           epicId={epicId}
           notify={notify}
           openTask={openTask}
@@ -280,6 +283,8 @@ function ReviewDetails({
   review,
   base,
   tasks,
+  canFixHere,
+  settled,
   epicId,
   notify,
   openTask,
@@ -287,6 +292,10 @@ function ReviewDetails({
   review?: PrReviewResult;
   base: string;
   tasks: FixCandidate[];
+  /** A new task on this computer can fix a teammate's code: the goal's work is published. */
+  canFixHere: boolean;
+  /** The checks have been read once, so who can fix a finding is known. */
+  settled: boolean;
   epicId: string;
   notify: (message: string) => void;
   openTask?: (taskId: string) => void;
@@ -300,19 +309,29 @@ function ReviewDetails({
   const targetOf = (finding: PrFinding) =>
     tasks.find((task) => task.id === picked[finding.id]) ?? fixTarget(finding, tasks);
   const open = findings.filter((finding) => !review.fixes?.[finding.id]);
-  const fixableHere = open.filter((finding) => {
-    const target = targetOf(finding);
-    return target && !target.elsewhere;
-  });
-  const send = async (which: PrFinding[], key: string) => {
+  const wayOf = (finding: PrFinding) => fixWay(targetOf(finding), canFixHere);
+  const fixableHere = open.filter((finding) =>
+    ["worker", "new-task"].includes(wayOf(finding) ?? ""),
+  );
+  const newTasks = fixableHere.some((finding) => wayOf(finding) === "new-task");
+  /** A finding with no task named is fixed by a new task on this computer. */
+  const send = async (which: PrFinding[], key: string, askOwner = false) => {
     setSending(key);
     try {
       const result = await window.memcode.requestPullRequestFixes(
         epicId,
-        which.map((finding) => ({ findingId: finding.id, taskId: targetOf(finding)!.id })),
+        which.map((finding) => ({
+          findingId: finding.id,
+          ...(askOwner || wayOf(finding) !== "new-task"
+            ? { taskId: targetOf(finding)!.id }
+            : {}),
+        })),
       );
+      const held = result.sent.find((item) => item.notStarted);
       notify(
-        `${result.sent.map((item) => item.identifier).join(" and ")} ${result.sent.length === 1 ? "is" : "are"} on it. The fix is reviewed again once it is pushed.`,
+        held
+          ? `${held.identifier} is on the board, but its worker didn't start: ${held.notStarted}`
+          : `${result.sent.map((item) => item.identifier).join(" and ")} ${result.sent.length === 1 ? "is" : "are"} on it. The fix is reviewed again once it is pushed.`,
       );
     } catch (failure) {
       notify((failure as Error).message);
@@ -334,9 +353,11 @@ function ReviewDetails({
         <>
           <div className="pr-findings-actions">
             <span>
-              {open.length
-                ? `${plural(open.length, "finding")} to decide. A fix runs in the task's own worker.`
-                : "Every finding is with a worker."}
+              {!open.length
+                ? "Every finding is with a worker."
+                : newTasks
+                  ? `${plural(open.length, "finding")} to decide. A teammate's code is fixed by a new task on this computer.`
+                  : `${plural(open.length, "finding")} to decide. A fix runs in the task's own worker.`}
             </span>
             {fixableHere.length > 1 && (
               <button
@@ -356,10 +377,14 @@ function ReviewDetails({
                 finding={finding}
                 tasks={tasks}
                 target={targetOf(finding)}
+                way={wayOf(finding)}
+                shared={canFixHere}
+                settled={settled}
                 fix={review.fixes?.[finding.id]}
                 busy={sending === finding.id}
                 disabled={!!sending}
                 onFix={() => void send([finding], finding.id)}
+                onAsk={() => void send([finding], finding.id, true)}
                 onPick={(taskId) =>
                   setPicked((current) => ({ ...current, [finding.id]: taskId }))
                 }
@@ -375,18 +400,36 @@ function ReviewDetails({
 
 const fixWords = {
   fixing: (name: string) => `${name}'s worker is fixing it`,
-  fixed: (name: string) => `Fixed by ${name}. Push the update to check it`,
+  fixed: (name: string, shared: boolean) =>
+    shared
+      ? `Fixed by ${name}. Checked again once it is shared`
+      : `Fixed by ${name}. Push the update to check it`,
   sent: (name: string) => `Sent to ${name}. Waiting for its worker`,
 };
+
+const fixButton = { worker: "Fix now", "new-task": "Fix here" };
+
+/** What a click on the finding's button does, for its tooltip. */
+function fixHint(way: NonNullable<ReturnType<typeof fixWay>>, target?: FixCandidate): string {
+  if (way === "new-task")
+    return "Starts a worker on this computer, as a new task in this goal. Its fix goes to the same pull request.";
+  if (way === "ask")
+    return `Its code is on ${target?.elsewhere}'s computer. The request waits for them to allow it.`;
+  return `Sends it to ${target?.identifier}'s worker, which starts on it now.`;
+}
 
 function FindingItem({
   finding,
   tasks,
   target,
+  way,
+  shared,
+  settled,
   fix,
   busy,
   disabled,
   onFix,
+  onAsk,
   onPick,
   openTask,
 }: {
@@ -394,11 +437,19 @@ function FindingItem({
   tasks: FixCandidate[];
   /** The task whose worker would fix it. */
   target?: FixCandidate;
+  /** How the button fixes it; nothing when nobody here can. */
+  way?: ReturnType<typeof fixWay>;
+  /** The goal's work is pushed when a task finishes. */
+  shared: boolean;
+  /** Who can fix it is known: until then nothing is said about it. */
+  settled: boolean;
   /** Set once it was sent to a worker. */
   fix?: { taskId: string; at: string };
   busy: boolean;
   disabled: boolean;
   onFix: () => void;
+  /** Sends it to the teammate's own worker instead, which waits for them to allow it. */
+  onAsk: () => void;
   onPick: (taskId: string) => void;
   openTask?: (taskId: string) => void;
 }) {
@@ -429,39 +480,47 @@ function FindingItem({
             onClick={() => openTask?.(fix.taskId)}
           >
             {standing === "fixing" && <Spinner size={11} />}
-            {fixWords[standing](fixer?.identifier ?? "a task")}
+            {fixWords[standing](fixer?.identifier ?? "a task", shared)}
           </button>
-        ) : target ? (
+        ) : way ? (
           <>
             <button
               className="button secondary small"
               disabled={disabled}
-              title={
-                target.elsewhere
-                  ? `Its code is on ${target.elsewhere}'s computer. The request waits for them to allow it.`
-                  : `Sends it to ${target.identifier}'s worker, which starts on it now.`
-              }
+              title={fixHint(way, target)}
               onClick={onFix}
             >
               {busy && <Spinner size={11} />}
-              {target.elsewhere ? `Ask ${target.elsewhere}` : "Fix now"}
+              {way === "ask" ? `Ask ${target!.elsewhere}` : fixButton[way]}
             </button>
-            <label className="pr-finding-route">
-              <select
-                aria-label={`Worker that fixes ${finding.title}`}
-                value={target.id}
-                onChange={(event) => onPick(event.target.value)}
+            {way === "new-task" && target?.elsewhere && (
+              <button
+                className="pr-finding-ask"
+                disabled={disabled}
+                title={fixHint("ask", target)}
+                onClick={onAsk}
               >
-                {tasks.map((task) => (
-                  <option key={task.id} value={task.id}>
-                    {task.identifier} · {task.title}
-                  </option>
-                ))}
-              </select>
-            </label>
+                or ask {target.elsewhere}
+              </button>
+            )}
+            {target && (
+              <label className="pr-finding-route">
+                <select
+                  aria-label={`Worker that fixes ${finding.title}`}
+                  value={target.id}
+                  onChange={(event) => onPick(event.target.value)}
+                >
+                  {tasks.map((task) => (
+                    <option key={task.id} value={task.id}>
+                      {task.identifier} · {task.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </>
         ) : (
-          <small>No worker has worked on this goal here yet.</small>
+          settled && <small>No worker has worked on this goal here yet.</small>
         )}
       </div>
     </li>

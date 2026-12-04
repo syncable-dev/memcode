@@ -77,6 +77,28 @@ test("a goal is ready when every story on its branch is in review or done and no
   assert.equal(epicReadiness([], goal).isReady, false);
 });
 
+test("where goals publish their work, a teammate's card in review ships with the goal", () => {
+  const goal = { id: "e1", branch: "feat/checkout" };
+  const card = (stage: WorkItem["stage"], state = "idle") =>
+    ({ epicId: "e1", stage, run: { state } }) as WorkItem;
+  const theirs = [card("review"), card("working"), card("planned")];
+  assert.deepEqual(
+    epicReadiness(theirs, goal),
+    { total: 0, ready: 0, active: 0, waiting: 3, unfinished: 0, isReady: false },
+    "on a project that doesn't publish, their code is still on their computer",
+  );
+  assert.deepEqual(
+    epicReadiness(theirs, goal, true),
+    { total: 1, ready: 1, active: 0, waiting: 2, unfinished: 0, isReady: true },
+    "what a teammate still works on is not on the branch yet",
+  );
+  assert.equal(
+    epicReadiness([card("review")], { id: "e1" }, true).total,
+    0,
+    "a goal without a branch has nothing published",
+  );
+});
+
 interface Fixture {
   root: string;
   repo: string;

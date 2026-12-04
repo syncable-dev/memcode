@@ -21,6 +21,7 @@ import {
   currentPullRequest,
   isOnBranch,
   isRunning,
+  isTeammatesWork,
   isUnfinished,
 } from "../src/goal-work";
 import { shipBranch } from "./goal-branch";
@@ -36,6 +37,7 @@ import { readWorkerChanges } from "./changes";
 import { childEnv, findCommand, type Command } from "./commands";
 import { epicBranch } from "./epic-workspace";
 import { GitHubCli, pullRequestNumber } from "./github-cli";
+import { joinPublishedBranch } from "./goal-publish";
 import { bringIn, flagGoalsAfterMerge, stillResolving } from "./goal-updates";
 import {
   collectEpicReceipt,
@@ -43,7 +45,7 @@ import {
   handoffCredit,
 } from "./handoff";
 import { exec, git, now } from "./local";
-import { PrChecks } from "./pr-checks";
+import { PrChecks, type PrChecksDependencies } from "./pr-checks";
 import { remoteTip } from "./pr-git";
 import type { PrEngine } from "./pr-review";
 import type { CheckoutOutcome } from "./shipped-goal";
@@ -72,6 +74,8 @@ export interface PullRequestDependencies {
   engine?: PrEngine;
   /** Sends a follow-up to a task's worker, the way Request fixes in task review does. */
   sendFollowup?: (taskId: string, text: string) => Promise<void>;
+  /** Makes a task in a goal on this computer and starts its worker, to fix review findings. */
+  startFixTask?: PrChecksDependencies["startFixTask"];
 }
 
 interface RepositoryFacts {
@@ -148,7 +152,7 @@ export function registerPullRequests(
             z
               .object({
                 findingId: z.string().min(1).max(200),
-                taskId: z.string().min(1).max(200),
+                taskId: z.string().min(1).max(200).optional(),
               })
               .strict(),
           )
@@ -197,6 +201,7 @@ export class PullRequestService {
         engine: deps.engine,
         readChanges: (task) => this.readChanges()(task),
         sendFollowup: deps.sendFollowup,
+        startFixTask: deps.startFixTask,
       });
   }
 
@@ -258,11 +263,14 @@ export class PullRequestService {
   async plan(epicId: string): Promise<PullRequestPlan> {
     const state = this.deps.state();
     const { epic, path } = this.target(epicId);
+    const publishes = this.publishes(epic);
+    if (publishes) await getPublishedBranch(path, epic);
     const facts = await inspectRepository(path, epic, this.findCli());
     const receipt = await collectEpicReceipt(state, epicId, this.readChanges());
     const text = composeEpicHandoff(receipt, handoffCredit(state.settings));
-    const readiness = epicReadiness(state.tasks, epic);
-    const publishes = this.publishes(epic);
+    const readiness = epicReadiness(state.tasks, epic, publishes);
+    const onlyElsewhere =
+      publishes && !facts.exists && state.tasks.some((task) => isTeammatesWork(task, epic));
     const cli = this.record(epic) || publishes ? await this.gitHub() : undefined;
     // On a project that publishes, another computer may have opened the goal's pull request.
     const existing =
@@ -287,10 +295,15 @@ export class PullRequestService {
         .map(unfinishedTask),
       openConflicts: receipt.openConflicts,
       existing,
+      ...(existing && publishes && !state.tasks.some((task) => isOnBranch(task, epic))
+        ? { writtenElsewhere: true }
+        : {}),
       ...(status ? { status } : {}),
       blocker: epic.resolving
         ? stillResolving(epic.resolving)
-        : blockerFor(facts, readiness.active, receipt.openConflicts),
+        : onlyElsewhere
+          ? `${facts.branch} isn't on the remote yet: this goal's code is still on a teammate's computer.`
+          : blockerFor(facts, readiness.active, receipt.openConflicts),
       notice: facts.remote
         ? undefined
         : "This project has no remote, so MemCode stops after the commit. Add a GitHub remote to open pull requests from here.",
@@ -825,6 +838,16 @@ function stepsFor(
   else if (existing?.url) steps.push("Update the open pull request");
   else steps.push("Open the pull request on GitHub");
   return steps;
+}
+
+/**
+ * A goal a teammate published and nobody worked on here: its branch comes from the
+ * remote, so the goal can be read, reviewed and fixed on this computer. No folder is
+ * switched. A remote that can't be reached leaves things as they were.
+ */
+async function getPublishedBranch(cwd: string, epic: Epic): Promise<void> {
+  if (!epic.branch || (await refExists(cwd, `refs/heads/${epic.branch}`))) return;
+  await joinPublishedBranch(cwd, epic.branch).catch(() => false);
 }
 
 async function inspectRepository(

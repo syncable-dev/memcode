@@ -533,3 +533,27 @@ test("files waiting for a choice of version need the person, not a worker", () =
   assert.match(item.detail ?? "", /tray\.rs/);
   assert.equal(goalPill(facts({ epics: [waiting] }), "e6").label, "Choose which version to keep");
 });
+
+test("a teammate's goal with cards in review can be opened to review, where goals publish", () => {
+  const theirs = { run: { state: "idle" } } as Partial<WorkItem>;
+  const facts: ReviewFacts = {
+    epics: [goal("e1")],
+    tasks: [task("t1", "e1", theirs), task("t2", "e1", theirs)],
+    now: NOW,
+  };
+  assert.equal(acceptanceGroups(facts, facts.tasks)[0].canOpen, false);
+  assert.equal(acceptanceGroups(facts, facts.tasks)[0].status, "Nothing to merge yet");
+
+  const publishing = { ...facts, publishes: true };
+  const [group] = acceptanceGroups(publishing, facts.tasks);
+  assert.equal(group.canOpen, true);
+  assert.equal(group.status, "Ready to review");
+  assert.equal(goalPill(publishing, "e1").label, "Ready to review");
+
+  const withMine = { ...publishing, tasks: [...facts.tasks, task("t3", "e1")] };
+  assert.equal(
+    acceptanceGroups(withMine, withMine.tasks)[0].status,
+    "Ready for a pull request",
+    "with work of your own in it, it reads as your goals do",
+  );
+});

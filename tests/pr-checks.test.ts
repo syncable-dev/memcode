@@ -536,6 +536,78 @@ test("the PR is reviewed on a clean checkout of its head, by the fallback when t
   }
 });
 
+test("findings fixed here go to one new task on this computer, and nobody's worker is asked", async () => {
+  const f = await repository();
+  try {
+    // A teammate's goal: neither card has a worker on this computer.
+    for (const card of f.state.tasks) card.run = { state: "idle" };
+    f.project.publishAtFinish = true;
+    const finding = (id: string, title: string, line: number) => ({
+      id,
+      title,
+      explanation: `${title}.`,
+      severity: "high" as const,
+      path: "app.ts",
+      line,
+    });
+    f.record.review = {
+      state: "found",
+      reviewer: "local",
+      headSha: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      findings: [finding("one", "Version is hard-coded", 1), finding("two", "No fallback", 4)],
+      startedAt: "",
+      finishedAt: "",
+    };
+    const started: { epicId: string; title: string; text: string }[] = [];
+    const checks = new PrChecks({
+      state: () => f.state,
+      changed: async () => {},
+      dataDir: f.dataDir,
+      readChanges: async (task) => ({ taskId: task.id, checkpoints: [], files: 0, additions: 0, deletions: 0 }),
+      sendFollowup: async () => {
+        throw new Error("Nobody's worker is asked.");
+      },
+      startFixTask: async (input) => {
+        started.push(input);
+        const task = { id: "fix-1", identifier: "MC-90", epicId: input.epicId } as WorkItem;
+        f.state.tasks.push(task);
+        return task;
+      },
+    });
+    assert.equal(
+      (await checks.refresh({ epic: f.epic, record: f.record, project: f.project, path: f.repo })).canFixHere,
+      true,
+    );
+
+    const sent = await checks.requestFixes(f.epic, [{ findingId: "one" }, { findingId: "two" }]);
+
+    assert.deepEqual(sent, { sent: [{ taskId: "fix-1", identifier: "MC-90", findings: 2 }] });
+    assert.equal(started.length, 1, "what is fixed here together is one task");
+    assert.equal(started[0].epicId, "e1");
+    assert.equal(started[0].title, "Fix 2 review findings in PR #7");
+    assert.match(started[0].text, /^Fix 2 findings from MemCode's review of pull request #7 in the goal "Tokens"\./);
+    assert.match(started[0].text, /- \[high\] app\.ts:4: No fallback\./);
+    assert.deepEqual(
+      Object.values(f.record.review.fixes ?? {}).map((fix) => fix.taskId),
+      ["fix-1", "fix-1"],
+    );
+
+    f.record.review.fixes = {};
+    await checks.requestFixes(f.epic, [{ findingId: "one" }]);
+    assert.equal(started[1].title, "Fix: Version is hard-coded");
+
+    f.project.publishAtFinish = false;
+    await assert.rejects(
+      checks.requestFixes(f.epic, [{ findingId: "two" }]),
+      /Choose one of this goal's tasks/,
+      "where goals aren't published, the code isn't on this computer to fix",
+    );
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
 test("the proposed merge is built with the project's command, and conflicts are named", async () => {
   const f = await repository();
   try {

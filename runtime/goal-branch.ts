@@ -1,6 +1,6 @@
 import type { AppState, Epic, WorkItem } from "../src/shared";
 import { isQuickChanges } from "../src/domain";
-import { isOnBranch, openTasks } from "../src/goal-work";
+import { isOnBranch, openTasks, shipsWith } from "../src/goal-work";
 import { refExists } from "./branch-strategy";
 import { ensureTaskEpic } from "./epic-workspace";
 
@@ -37,6 +37,7 @@ export async function worksHere(
  * What a merge leaves behind: the reviewed tasks that were in it are done, and the goal
  * closes when nothing is left or starts its next task on a new branch. A task with work
  * newer than the pull request keeps the goal on the branch, and ships in the next one.
+ * Where goals publish their work, teammates' cards in review were in it too.
  * Answers how many tasks it finished.
  */
 export function shipBranch(
@@ -48,13 +49,17 @@ export function shipBranch(
 ): number {
   let completed = 0;
   let staysOnBranch = false;
+  const publishes = !!state.projects.find((project) => project.id === goal.projectId)
+    ?.publishAtFinish;
   for (const task of state.tasks) {
-    if (!isOnBranch(task, { id: goal.id, branch })) continue;
+    if (!shipsWith(task, { id: goal.id, branch }, publishes)) continue;
+    // A teammate's card has no run here that could have shipped.
+    const workedHere = task.run.state !== "idle";
     if (task.stage !== "done" && task.run.branch === branch && isNewer(task))
       staysOnBranch = true;
     else if (task.stage === "review") {
       task.stage = "done";
-      task.run.shipped = true;
+      if (workedHere) task.run.shipped = true;
       task.updatedAt = at;
       completed++;
     } else if (task.stage === "done") task.run.shipped = true;

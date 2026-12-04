@@ -8,7 +8,7 @@ import {
   overlapsOf,
   type GoalOverlapRecord,
 } from "./goal-overlap";
-import { currentPullRequest } from "./goal-work";
+import { currentPullRequest, isOnBranch } from "./goal-work";
 import { epicReadiness, plural, type EpicPullRequest, type PrReviewResult } from "./pull-request";
 import type { Epic, WorkItem } from "./shared";
 
@@ -42,6 +42,8 @@ export interface ReviewFacts {
   pullRequests?: readonly EpicPullRequest[];
   pullRequestChecks?: readonly PullRequestCheck[];
   goalOverlaps?: readonly GoalOverlapRecord[];
+  /** The project pushes each goal's work when a task finishes: teammates' is on the branch. */
+  publishes?: boolean;
   now: string;
 }
 
@@ -119,7 +121,7 @@ function shippedItem(facts: ReviewFacts, goal: Epic): ReviewItem | undefined {
 
 function openItem(facts: ReviewFacts, goal: Epic): ReviewItem | undefined {
   const stories = facts.tasks as WorkItem[];
-  const readiness = epicReadiness(stories, goal);
+  const readiness = epicReadiness(stories, goal, facts.publishes);
   const pullRequest = currentPullRequest(facts.pullRequests, goal);
   const open = pullRequest && pullRequest.state !== "merged" && pullRequest.state !== "closed";
   const base = pullRequest?.base || goal.baseBranch || "the base branch";
@@ -147,13 +149,7 @@ function openItem(facts: ReviewFacts, goal: Epic): ReviewItem | undefined {
     });
   if (!open) {
     if (!readiness.isReady) return undefined;
-    return item({
-      group: "needs-you",
-      status: isQuickChanges(goal)
-        ? `Ready to ship ${plural(readiness.ready, "quick change")}`
-        : "Ready for a pull request",
-      tone: "ok",
-    });
+    return item(readyToOpen(goal, stories, readiness.ready));
   }
   if (goal.resolving)
     return item({
@@ -190,6 +186,28 @@ function openItem(facts: ReviewFacts, goal: Epic): ReviewItem | undefined {
       ? { detail: `The code review couldn't run: ${review.reason}` }
       : {}),
   });
+}
+
+/** Finished work with no pull request known here yet: one to open, or a teammate's to look at. */
+function readyToOpen(
+  goal: Epic,
+  tasks: readonly WorkItem[],
+  ready: number,
+): Omit<ReviewItem, "epicId" | "pullRequest"> {
+  if (isQuickChanges(goal))
+    return {
+      group: "needs-you",
+      status: `Ready to ship ${plural(ready, "quick change")}`,
+      tone: "ok",
+    };
+  if (tasks.some((task) => isOnBranch(task, goal)))
+    return { group: "needs-you", status: "Ready for a pull request", tone: "ok" };
+  return {
+    group: "needs-you",
+    status: "Ready to review",
+    tone: "ok",
+    detail: "Your team's work. Opening it gets its code from the remote onto this computer.",
+  };
 }
 
 /** What stops the merge and needs a person: conflicts, a failed build, a base to bring in, or a goal to wait for. */
@@ -380,7 +398,7 @@ function groupOf(
       ...(item.after ? { after: item.after } : {}),
     };
   }
-  const readiness = epicReadiness(facts.tasks as WorkItem[], goal);
+  const readiness = epicReadiness(facts.tasks as WorkItem[], goal, facts.publishes);
   const notReady = readiness.total - readiness.ready;
   return {
     ...named,

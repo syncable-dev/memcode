@@ -33,8 +33,26 @@ export interface PrChecksDependencies {
   readChanges: (task: WorkItem) => Promise<WorkerChanges>;
   /** Sends a follow-up to a task's worker, as Request fixes in task review does. */
   sendFollowup?: (taskId: string, text: string) => Promise<void>;
+  /** Makes a task in the goal on this computer and starts its worker on the brief. */
+  startFixTask?: (input: FixTask) => Promise<FixTaskMade>;
   buildTimeoutMs?: number;
 }
+
+/** A task that fixes review findings on the computer of the person who asked. */
+export interface FixTask {
+  projectId: string;
+  epicId: string;
+  title: string;
+  /** What its worker is asked to do. */
+  text: string;
+}
+
+/** The card that was made. It stays on the board when its worker couldn't start. */
+export interface FixTaskMade extends Pick<WorkItem, "id" | "identifier"> {
+  notStarted?: string;
+}
+
+const LONGEST_BRIEF = 20_000;
 
 /** The pull request a refresh is for, as the pull request service found it. */
 export interface PrTarget {
@@ -100,53 +118,99 @@ export class PrChecks {
     return this.view(target, revisions);
   }
 
-  /** Sends the chosen findings to the tasks the person picked, one follow-up per task. */
+  /**
+   * Sends the chosen findings to the workers the person picked, one follow-up per task.
+   * Findings picked for no task are fixed here: one new task on this computer takes them.
+   */
   async requestFixes(epic: Epic, fixes: PrFix[]): Promise<PrFixesResult> {
     const record = this.record(epic);
     const review = record?.review;
     if (!record || !review || review.state !== "found")
       throw new Error("Wait for the Memtrace PR review to find something to fix.");
-    if (!this.deps.sendFollowup)
+    const { byTask, here } = this.route(epic, review, fixes);
+    const briefs = [...byTask].map(([task, findings]) => {
+      const text = fixBrief(task, record, review, findings);
+      if (text.length > LONGEST_BRIEF)
+        throw new Error(
+          `Choose fewer findings for ${task.identifier}, so the follow-up stays within 20,000 characters.`,
+        );
+      return { task, findings, text };
+    });
+    if (briefs.length && !this.deps.sendFollowup)
       throw new Error("Request fixes isn't available here.");
-    const state = this.deps.state();
-    const byTask = new Map<string, PrFinding[]>();
+    const sent: PrFixesResult["sent"] = [];
+    const noteSent = (task: FixTaskMade, findings: PrFinding[]) => {
+      const at = now();
+      review.fixes = {
+        ...review.fixes,
+        ...Object.fromEntries(findings.map((item) => [item.id, { taskId: task.id, at }])),
+      };
+      sent.push({
+        taskId: task.id,
+        identifier: task.identifier,
+        findings: findings.length,
+        ...(task.notStarted ? { notStarted: task.notStarted } : {}),
+      });
+    };
+    try {
+      for (const { task, findings, text } of briefs) {
+        await this.deps.sendFollowup!(task.id, text);
+        noteSent(task, findings);
+      }
+      if (here.length) noteSent(await this.fixHere(epic, record, review, here), here);
+    } finally {
+      // Follow-ups already sent stay marked, even when a later one fails.
+      if (sent.length) await this.deps.changed();
+    }
+    return { sent };
+  }
+
+  /** Which of the review's findings go to which task's worker, and which are fixed here. */
+  private route(epic: Epic, review: PrReviewResult, fixes: PrFix[]) {
+    const tasks = this.deps.state().tasks;
+    const byTask = new Map<WorkItem, PrFinding[]>();
+    const here: PrFinding[] = [];
     for (const fix of fixes) {
       const finding = review.findings.find((item) => item.id === fix.findingId);
       if (!finding)
         throw new Error(
           "A selected finding isn't in the latest review any more. Choose again.",
         );
-      const task = state.tasks.find(
-        (item) => item.id === fix.taskId && item.epicId === epic.id,
+      const task = tasks.find((item) => item.id === fix.taskId && item.epicId === epic.id);
+      if (task) byTask.set(task, [...(byTask.get(task) ?? []), finding]);
+      else if (!fix.taskId && this.canFixHere(epic)) here.push(finding);
+      else throw new Error("Choose one of this goal's tasks for each finding.");
+    }
+    return { byTask, here };
+  }
+
+  /**
+   * A new task in the goal, on this computer, fixes what nobody's worker here can. Only
+   * where goals publish their work: the code to fix is on this computer then, and the
+   * fix reaches the pull request when the task finishes.
+   */
+  private canFixHere(epic: Epic): boolean {
+    const project = this.deps.state().projects.find((item) => item.id === epic.projectId);
+    return !!this.deps.startFixTask && !!project?.publishAtFinish;
+  }
+
+  private async fixHere(
+    epic: Epic,
+    record: EpicPullRequest,
+    review: PrReviewResult,
+    findings: PrFinding[],
+  ): Promise<FixTaskMade> {
+    const text = fixTaskBrief(epic, record, review, findings);
+    if (text.length > LONGEST_BRIEF)
+      throw new Error(
+        "Choose fewer findings to fix here, so the task's brief stays within 20,000 characters.",
       );
-      if (!task) throw new Error("Choose one of this goal's tasks for each finding.");
-      byTask.set(task.id, [...(byTask.get(task.id) ?? []), finding]);
-    }
-    const briefs = [...byTask].map(([taskId, findings]) => {
-      const task = state.tasks.find((item) => item.id === taskId)!;
-      const text = fixBrief(task, record, review, findings);
-      if (text.length > 20_000)
-        throw new Error(
-          `Choose fewer findings for ${task.identifier}, so the follow-up stays within 20,000 characters.`,
-        );
-      return { task, findings, text };
+    return this.deps.startFixTask!({
+      projectId: epic.projectId,
+      epicId: epic.id,
+      title: fixTaskTitle(record, findings),
+      text,
     });
-    const sent: PrFixesResult["sent"] = [];
-    try {
-      for (const { task, findings, text } of briefs) {
-        await this.deps.sendFollowup(task.id, text);
-        const at = now();
-        review.fixes = {
-          ...review.fixes,
-          ...Object.fromEntries(findings.map((item) => [item.id, { taskId: task.id, at }])),
-        };
-        sent.push({ taskId: task.id, identifier: task.identifier, findings: findings.length });
-      }
-    } finally {
-      // Follow-ups already sent stay marked, even when a later one fails.
-      if (sent.length) await this.deps.changed();
-    }
-    return { sent };
   }
 
   async close(): Promise<void> {
@@ -175,6 +239,7 @@ export class PrChecks {
         .state()
         .tasks.filter((task) => task.epicId === target.epic.id && !task.example)
         .map(fixCandidate),
+      ...(this.canFixHere(target.epic) ? { canFixHere: true } : {}),
     };
   }
 
@@ -396,27 +461,64 @@ function key(epic: Epic, kind: PrCheckKind) {
   return `${epic.id}:${kind}`;
 }
 
+type ReviewRead = Pick<PrReviewResult, "headSha" | "baseSha" | "reviewer">;
+type PullRead = Pick<EpicPullRequest, "number" | "base">;
+
+const reviewOf = (record: PullRead, review: ReviewRead) =>
+  `${review.reviewer === "local" ? "MemCode's review of" : "the Memtrace PR review of"} ${
+    record.number ? `pull request #${record.number}` : "the goal's pull request"
+  }`;
+
+const whatWasRead = (record: PullRead, review: ReviewRead) =>
+  `The review read commit ${shortSha(review.headSha)}, compared with ${record.base} at ${shortSha(review.baseSha)}.`;
+
+const findingLines = (findings: PrFinding[]) =>
+  findings
+    .map(
+      (finding) =>
+        `- [${finding.severity}] ${finding.path ?? "Pull request"}${finding.line ? `:${finding.line}` : ""}: ${finding.explanation}${finding.recommendation ? `\n  ${finding.recommendation}` : ""}`,
+    )
+    .join("\n");
+
 /** The follow-up a task's worker gets: which review, which commit, and each finding. */
 export function fixBrief(
   task: Pick<WorkItem, "identifier">,
-  record: Pick<EpicPullRequest, "number" | "base">,
-  review: Pick<PrReviewResult, "headSha" | "baseSha" | "reviewer">,
+  record: PullRead,
+  review: ReviewRead,
   findings: PrFinding[],
 ): string {
-  const pull = record.number ? `pull request #${record.number}` : "the goal's pull request";
-  const reviewer =
-    review.reviewer === "local" ? "MemCode's review of" : "the Memtrace PR review of";
   return (
-    `Address ${plural(findings.length, "finding")} from ${reviewer} ${pull} for ${task.identifier}. ` +
-    `The review read commit ${shortSha(review.headSha)}, compared with ${record.base} at ${shortSha(review.baseSha)}. ` +
+    `Address ${plural(findings.length, "finding")} from ${reviewOf(record, review)} for ${task.identifier}. ` +
+    `${whatWasRead(record, review)} ` +
     "Preserve other Fleet contributions and coordinate before editing. Push the fix to the pull request when it's done.\n\n" +
-    findings
-      .map(
-        (finding) =>
-          `- [${finding.severity}] ${finding.path ?? "Pull request"}${finding.line ? `:${finding.line}` : ""}: ${finding.explanation}${finding.recommendation ? `\n  ${finding.recommendation}` : ""}`,
-      )
-      .join("\n")
+    findingLines(findings)
   );
+}
+
+/** What a new task's worker is asked when it fixes findings in code its teammates wrote. */
+export function fixTaskBrief(
+  epic: Pick<Epic, "title">,
+  record: PullRead,
+  review: ReviewRead,
+  findings: PrFinding[],
+): string {
+  return (
+    `Fix ${plural(findings.length, "finding")} from ${reviewOf(record, review)} in the goal "${epic.title}". ` +
+    `${whatWasRead(record, review)} ` +
+    "Teammates wrote this code: change only what the findings need, preserve other Fleet contributions and coordinate before editing. " +
+    "MemCode commits your fix and pushes it to the pull request when you end, so don't commit or push yourself.\n\n" +
+    findingLines(findings)
+  );
+}
+
+/** The card's title: the one finding it fixes, or how many. */
+export function fixTaskTitle(
+  record: Pick<EpicPullRequest, "number">,
+  findings: PrFinding[],
+): string {
+  if (findings.length === 1) return `Fix: ${findings[0].title}`.slice(0, 255);
+  const pull = record.number ? ` in PR #${record.number}` : "";
+  return `Fix ${findings.length} review findings${pull}`;
 }
 
 /**

@@ -461,7 +461,13 @@ function PullRequestForm({
           {order}
         </>
       )}
-      {step === "merge" && (
+      {step === "merge" && plan.writtenElsewhere && (
+        <p className="pr-waiting">
+          Your team wrote this pull request's title and description. Open it on GitHub to
+          read or change them.
+        </p>
+      )}
+      {step === "merge" && !plan.writtenElsewhere && (
         <>
           {fields}
           {canSend && plan.steps.length > 0 && (
@@ -776,7 +782,8 @@ export function StoryPullRequestBanner({
   const epic = state.epics.find((item) => item.id === task.epicId);
   if (!epic) return null;
   const record = pullRequestOf(state.pullRequests, epic, task);
-  const readiness = epicReadiness(state.tasks, epic);
+  const publishes = state.projects.find((item) => item.id === epic.projectId)?.publishAtFinish;
+  const readiness = epicReadiness(state.tasks, epic, publishes);
   if (!record && (!readiness.isReady || !isOnBranch(task, epic))) return null;
   const quick = isQuickChanges(epic);
   return (

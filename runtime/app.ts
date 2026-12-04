@@ -1728,6 +1728,30 @@ export async function createRuntime(
     sendFollowup: async (taskId, text) => {
       await handlers.get("review:send")!.handle({ taskId, text });
     },
+    // A card like any other, made and started the way a person would.
+    startFixTask: async ({ projectId, epicId, title, text }) => {
+      const created = (await handlers.get("task:create")!.handle({
+        projectId,
+        epicId,
+        title,
+        description: text,
+        priority: "high",
+        harness: state().settings.defaultHarness,
+        kind: "fix",
+      })) as WorkItem;
+      // A start that is refused leaves the card on the board, to start by hand.
+      const notStarted = await Promise.resolve(
+        handlers.get("worker:start")!.handle(created.id),
+      ).then(
+        () => undefined,
+        (refusal: Error) => refusal.message,
+      );
+      return {
+        id: created.id,
+        identifier: created.identifier,
+        ...(notStarted ? { notStarted } : {}),
+      };
+    },
   });
   registerPullRequests(register, pullRequests);
   /** Offline, a start does not wait for GitHub's answer. */
