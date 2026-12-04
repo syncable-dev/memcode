@@ -103,6 +103,7 @@ export function Roadmap({
     .sort((a, b) => (b.closedAt ?? "").localeCompare(a.closedAt ?? ""));
   const counts = goalCounts(allEpics);
   useGoalFacts(project, allEpics);
+  const [openedAt] = useState(() => new Date().toISOString());
   const reviewFacts: ReviewFacts = {
     epics: allEpics,
     tasks,
@@ -110,7 +111,7 @@ export function Roadmap({
     pullRequestChecks,
     goalOverlaps,
     publishes: !!project.publishAtFinish,
-    now: new Date().toISOString(),
+    now: openedAt,
   };
   const openPullRequestPage = (epic: Epic, url: string) =>
     void window.memcode

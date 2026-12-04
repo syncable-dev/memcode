@@ -284,6 +284,24 @@ function useTaskChanges(task: WorkItem): WorkerChanges | undefined {
   return changes;
 }
 
+/** Runs one action at a time for a block of buttons: busy while it runs, and what went wrong is said. */
+function useBusy(
+  notify: (message: string) => void,
+): [boolean, (work: () => Promise<unknown>) => Promise<void>] {
+  const [busy, setBusy] = useState(false);
+  const act = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await work();
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return [busy, act];
+}
+
 /**
  * On a shared project: whether each goal's work is committed and pushed when a task
  * finishes, so teammates can review and fix it from their own computers. Asked once;
@@ -300,19 +318,10 @@ function PublishAtFinish({
   state: AppState;
   notify: (message: string) => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, act] = useBusy(notify);
   const shared = state.sharedProjectLinks?.some((link) => link.projectId === project.id);
   if (!shared || project.example) return null;
-  const choose = async (on: boolean) => {
-    setBusy(true);
-    try {
-      await window.memcode.setPublishAtFinish(project.id, on);
-    } catch (error) {
-      notify((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const choose = (on: boolean) => act(() => window.memcode.setPublishAtFinish(project.id, on));
   if (project.publishAtFinish === undefined)
     return (
       <div className="acceptance-publish ask">
@@ -352,19 +361,9 @@ function PublishAtFinish({
  * so there is nothing inside for a worker to combine. You say which version goes on.
  */
 function TeamFileChoices({ goal, notify }: { goal: Epic; notify: (message: string) => void }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, act] = useBusy(notify);
   const choices = goal.resolving?.choices ?? [];
   if (!choices.length) return null;
-  const act = async (work: () => Promise<void>) => {
-    setBusy(true);
-    try {
-      await work();
-    } catch (error) {
-      notify((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
   const choose = (file: string, side: "mine" | "theirs") =>
     act(async () => {
       const result = await window.memcode.chooseTeamFile(goal.id, file, side);
@@ -433,7 +432,7 @@ function BringBaseIn({
   tasks: readonly WorkItem[];
   notify: (message: string) => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, act] = useBusy(notify);
   const [conflicts, setConflicts] = useState<string[]>([]);
   const base = goal.resolving?.base ?? goal.baseBranch ?? "dev";
   const mine = tasks.filter((task) => task.epicId === goal.id);
@@ -442,16 +441,6 @@ function BringBaseIn({
   // Files that wait for the person's choice come first: no worker is asked before that.
   if (goal.resolving?.choices?.length) return null;
   if (!goal.updateNeeded && !files.length) return null;
-  const act = async (work: () => Promise<void>) => {
-    setBusy(true);
-    try {
-      await work();
-    } catch (error) {
-      notify((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
   const bringIn = () =>
     act(async () => {
       const result = await window.memcode.updateGoalFromBase(goal.id);
